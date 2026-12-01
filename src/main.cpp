@@ -446,6 +446,13 @@ void event(const sapp_event* ev) {
             return;
         }
     }
+    if (g.state.server_settings_open && ev->type != SAPP_EVENTTYPE_QUIT_REQUESTED) {
+        if (ev->type == SAPP_EVENTTYPE_KEY_DOWN && ev->key_code == SAPP_KEYCODE_ESCAPE &&
+            !ev->key_repeat) {
+            g.state.server_settings_open = false;
+        }
+        return;
+    }
     // A file dropped on the window is the desktop handing over a path, and the only honest answer is
     // to put the picture under the pointer. XDND is sokol's job; the placement and the layer are the
     // same command a wire client or a future picker calls.

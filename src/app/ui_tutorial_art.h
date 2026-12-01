@@ -333,6 +333,7 @@ inline void floating_verbs(const Painter& p, const ui_theme::Palette& c, float x
     }
 }
 
+void server_connection_scene(const Painter& p, const ui_theme::Palette& c, float t);
 void ai_workspace_scene(const Painter& p, const ui_theme::Palette& c, float t);
 void ai_edit_scene(const Painter& p, const ui_theme::Palette& c, TutorialScene scene, float t);
 void blend_scene(const Painter& p, const ui_theme::Palette& c, float t);

@@ -215,12 +215,13 @@ void export_scene(const Painter& p, const ui_theme::Palette& c, float t) {
 
 } // namespace
 
-void draw_tutorial_scene(TutorialScene scene, double progress, io::Theme theme, float max_height) {
-    const float width = std::max(1.0f, ImGui::GetContentRegionAvail().x);
-    const float scale = std::min(width / kSceneWidth, max_height / kSceneHeight);
-    const ImVec2 origin = ImGui::GetCursorScreenPos();
-    const Painter p{ImGui::GetWindowDrawList(),
-                    {origin.x + (width - kSceneWidth * scale) * 0.5f, origin.y}, scale};
+float tutorial_scene_width(float available_width, float max_height) {
+    return std::max(1.0f, std::min(available_width, max_height * kSceneWidth / kSceneHeight));
+}
+
+void draw_tutorial_scene(TutorialScene scene, double progress, io::Theme theme, float width) {
+    const float scale = width / kSceneWidth;
+    const Painter p{ImGui::GetWindowDrawList(), ImGui::GetCursorScreenPos(), scale};
     const auto& c = ui_theme::palette(theme);
     const float t = static_cast<float>(std::clamp(progress, 0.0, 1.0));
     ImGui::Dummy(ImVec2(width, kSceneHeight * scale));
@@ -228,6 +229,7 @@ void draw_tutorial_scene(TutorialScene scene, double progress, io::Theme theme, 
     switch (scene) {
         case TutorialScene::start: start_scene(p, c, t); break;
         case TutorialScene::workspace: workspace_scene(p, c, t); break;
+        case TutorialScene::server_connection: server_connection_scene(p, c, t); break;
         case TutorialScene::ai_workspace: ai_workspace_scene(p, c, t); break;
         case TutorialScene::selection: selection_scene(p, c, t); break;
         case TutorialScene::paint: paint_scene(p, c, t); break;

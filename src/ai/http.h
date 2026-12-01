@@ -58,7 +58,12 @@ public:
     Client(Transport& transport, ServerProfile profile, Clock clock);
 
     const ServerProfile& profile() const { return profile_; }
-    void set_profile(ServerProfile profile) { profile_ = std::move(profile); }
+    // Only while the queue is idle: the worker reads this profile during a request.
+    void set_profile(ServerProfile profile) {
+        profile_ = std::move(profile);
+        alternate_prefix_ = false;
+        models_warning_.clear();
+    }
     // True once a request has answered on the `/api/v1` layout instead of `/v1`.
     bool using_alternate_prefix() const { return alternate_prefix_; }
 

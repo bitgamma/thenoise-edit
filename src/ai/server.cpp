@@ -54,27 +54,52 @@ std::string ServerProfile::alternate_prefix_url_for(const std::string& path) con
     return base_url.substr(0, base_url.size() - prefix.size()) + "/api/v1" + path;
 }
 
-std::optional<ServerProfile> profile_from_environment(std::string& error) {
-    const std::optional<std::string> url = platform::env("THENOISE_URL");
-    if (!url.has_value() || url->empty()) {
-        error = "THENOISE_URL is not set, so there is no server to reach";
+std::optional<ServerProfile> profile_from_url(const std::string& url, const std::string& api_key,
+                                              std::string& error) {
+    constexpr const char* whitespace = " \t\r\n";
+    const auto first = url.find_first_not_of(whitespace);
+    const auto last = url.find_last_not_of(whitespace);
+    const std::string address = first == std::string::npos ? std::string() :
+        url.substr(first, last - first + 1);
+    if (!has_scheme(address)) {
+        error = "Server URL must start with http:// or https://";
         return std::nullopt;
     }
-    if (!has_scheme(*url)) {
-        error = "THENOISE_URL must start with http:// or https:// (got a value without a scheme)";
+    const auto authority_start = address.find("://") + 3;
+    const auto authority_end = address.find('/', authority_start);
+    const std::string authority = address.substr(authority_start, authority_end - authority_start);
+    if (authority.empty() || authority.front() == ':' || authority.find('@') != std::string::npos ||
+        address.find_first_of(" \t\r\n\\?#") != std::string::npos ||
+        address.find('\0') != std::string::npos) {
+        error = "Enter a server URL with a host, without credentials, query parameters or fragments";
+        return std::nullopt;
+    }
+    if (api_key.find_first_of("\r\n") != std::string::npos || api_key.find('\0') != std::string::npos) {
+        error = "API key must not contain line breaks or NUL characters";
         return std::nullopt;
     }
     ServerProfile profile;
-    profile.base_url = stripped(*url);
-    // `https://host:13305` and `https://host:13305/v1` are the same server; the endpoints are written
-    // without the prefix, so add it when the user gave only the host.
+    profile.base_url = stripped(address);
     if (path_of(profile.base_url).empty()) {
         profile.base_url += "/v1";
     }
-    if (const std::optional<std::string> key = platform::env("THENOISE_API_KEY")) {
-        profile.api_key = *key;
-    }
+    profile.api_key = api_key;
+    error.clear();
     return profile;
+}
+
+std::optional<ServerProfile> profile_from_environment(std::string& error) {
+    const std::optional<std::string> url = platform::env("THENOISE_URL");
+    if (!url.has_value() || url->empty()) {
+        error = "THENOISE_URL is not set";
+        return std::nullopt;
+    }
+    return profile_from_url(*url, platform::env("THENOISE_API_KEY").value_or(""), error);
+}
+
+void LatencyModel::clear() {
+    const std::lock_guard<std::mutex> lock(mutex_);
+    entries_.clear();
 }
 
 void LatencyModel::observe(const std::string& model, Extent size, int steps, double seconds) {

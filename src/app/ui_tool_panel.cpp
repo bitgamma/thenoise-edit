@@ -4,6 +4,7 @@
 #include "app/ui_theme.h"
 
 #include "imgui.h"
+#include "imgui_stdlib.h"
 
 #include <algorithm>
 #include <cfloat>
@@ -149,20 +150,142 @@ void draw_job_status(AppState& state, CommandTable& commands, const json& job,
 
 }
 
-void draw_ai_status_line(AppState& state, CommandTable& commands, const json& view) {
-    const ui_theme::Palette& colors = ui_theme::palette(state.ui_theme);
-    if (!view["configured"].get<bool>()) {
-        ImGui::TextDisabled("AI offline · set $THENOISE_URL");
-        return;
-    }
-    if (!view["connected"].get<bool>()) {
-        ImGui::TextColored(colors.danger, "AI offline");
-        ImGui::SameLine();
-        if (ImGui::SmallButton("Connect")) {
-            commands.invoke("ai.intent", json{{"connect", true}});
+namespace {
+
+struct ServerSettingsForm {
+    std::string url;
+    std::string key;
+    std::string error;
+    bool clear_key = false;
+};
+
+constexpr const char* kServerSettingsPopup = "Server settings";
+constexpr float kServerSettingsWidth = 470.0f;
+constexpr float kServerSettingsMargin = 16.0f;
+
+void draw_server_settings(ServerSettingsForm& form, CommandTable& commands, const json& view,
+                          const ui_theme::Palette& colors, bool& requested) {
+    const auto* viewport = ImGui::GetMainViewport();
+    const float width = std::max(1.0f, std::min(kServerSettingsWidth,
+        viewport->WorkSize.x - 2 * kServerSettingsMargin));
+    ImGui::SetNextWindowSize(ImVec2(width, 0), ImGuiCond_Always);
+    bool open = true;
+    if (ImGui::BeginPopupModal(kServerSettingsPopup, &open,
+                               ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings)) {
+        if (!requested) {
+            form = {};
+            ImGui::CloseCurrentPopup();
+            ImGui::EndPopup();
+            return;
         }
-        return;
+        ImGui::TextWrapped("Enter the address of a running TheNoise server (Lemonade).");
+        ImGui::TextUnformatted("Server URL");
+        ImGui::SetNextItemWidth(-1);
+        ImGui::InputTextWithHint("##server_url", "http(s)://<server address>", &form.url);
+        ImGui::TextUnformatted("API key (optional)");
+        ImGui::SetNextItemWidth(-1);
+        const bool has_key = view["has_key"].get<bool>();
+        ImGui::InputTextWithHint("##server_key", has_key ? "Leave empty to keep key for this URL" :
+                                 "Enter key if required", &form.key, ImGuiInputTextFlags_Password);
+        if (has_key && form.key.empty()) ImGui::Checkbox("Clear current API key", &form.clear_key);
+        ImGui::PushStyleColor(ImGuiCol_Text, colors.text_secondary);
+        ImGui::TextWrapped("The URL is saved locally. The API key is kept only for this session.");
+        ImGui::PopStyleColor();
+        if (!form.error.empty()) {
+            ImGui::PushStyleColor(ImGuiCol_Text, colors.danger);
+            ImGui::TextWrapped("%s", form.error.c_str());
+            ImGui::PopStyleColor();
+        }
+        if (ImGui::Button("Save & Connect")) {
+            json args{{"url", form.url}};
+            if (!form.key.empty() || form.clear_key) args["api_key"] = form.key;
+            const CommandResult saved = commands.invoke("server.configure", args);
+            if (saved.ok) {
+                form.key.clear();
+                form.clear_key = false;
+                const CommandResult connected = commands.invoke("server.connect", json::object());
+                form.error = connected.ok ? std::string() : connected.error;
+                if (connected.ok) {
+                    form = {};
+                    requested = false;
+                    ImGui::CloseCurrentPopup();
+                }
+            } else {
+                form.error = saved.error;
+            }
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Cancel")) {
+            form = {};
+            requested = false;
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::EndPopup();
     }
+    if (!open) {
+        requested = false;
+        form = {};
+    }
+}
+
+} // namespace
+
+void draw_server_connection(AppState& state, CommandTable& commands, const json& view) {
+    static ServerSettingsForm form;
+    if (!state.server_settings_open) form = {};
+    const auto& colors = ui_theme::palette(state.ui_theme);
+    const bool configured = view["configured"].get<bool>();
+    const bool connected = configured && view["connected"].get<bool>();
+    const bool replaying = view["replaying"].get<bool>();
+    ImGui::TextUnformatted(replaying ? "Recorded server" : "TheNoise Server");
+    ImGui::SameLine();
+    ImGui::PushStyleColor(ImGuiCol_Text, connected ? colors.success : colors.text_disabled);
+    ImGui::Bullet();
+    ImGui::TextUnformatted(connected ? "Connected" : "Offline");
+    ImGui::PopStyleColor();
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("%s", replaying ? "Local recorded transport, not a live server"
+                                          : "Result of the last connection check");
+    }
+    if (configured) {
+        const std::string url = view["base_url"].get<std::string>();
+        ImGui::PushStyleColor(ImGuiCol_Text, colors.text_secondary);
+        ImGui::TextWrapped("%s", url.c_str());
+        ImGui::PopStyleColor();
+    }
+    if (view["server_configurable"].get<bool>()) {
+        if (ImGui::SmallButton("Server settings...")) {
+            form = {};
+            form.url = view["base_url"].get<std::string>();
+            state.server_settings_open = true;
+            ImGui::OpenPopup(kServerSettingsPopup);
+        }
+        if (configured && !connected) {
+            ImGui::SameLine();
+            if (ImGui::SmallButton("Connect")) {
+                commands.invoke("ai.intent", json{{"connect", true}});
+            }
+        }
+        if (ImGui::IsPopupOpen(kServerSettingsPopup)) {
+            draw_server_settings(form, commands, view, colors, state.server_settings_open);
+        }
+    }
+    if (!connected) {
+        const std::string error = view["connect_error"].get<std::string>();
+        if (!error.empty()) {
+            ImGui::PushStyleColor(ImGuiCol_Text, configured ? colors.danger : colors.text_secondary);
+            ImGui::TextWrapped("%s", error.c_str());
+            ImGui::PopStyleColor();
+        } else if (!configured) {
+            ImGui::TextDisabled("No server configured");
+        }
+    }
+}
+
+void draw_ai_status_line(AppState& state, CommandTable& commands, const json& view) {
+    const auto& colors = ui_theme::palette(state.ui_theme);
+    draw_server_connection(state, commands, view);
+    if (!view["connected"].get<bool>()) return;
     if (view["label"].is_null() || view["model"].get<std::string>().empty()) {
         ImGui::TextDisabled("AI: %s", view["reason"].get<std::string>().c_str());
         return;

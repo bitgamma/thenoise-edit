@@ -425,12 +425,16 @@ nlohmann::json intent_json(AppState& state) {
                 {"seed_pinned", state.ai.seed_pin.has_value()},
                 {"selection", selection},
                 {"connected", state.ai.connected},
-                // Whether a server is configured at all: `$THENOISE_URL` unset means there is nothing
-                // to connect to, which the panel says instead of offering a button that cannot work.
                 {"configured",
                  state.ai.client != nullptr && !state.ai.client->profile().base_url.empty()},
                 {"server",
                  state.ai.client != nullptr ? state.ai.client->profile().name : std::string()},
+                {"base_url",
+                 state.ai.client != nullptr ? state.ai.client->profile().base_url : std::string()},
+                {"replaying", state.ai.replaying},
+                {"has_key", state.ai.client != nullptr && !state.ai.client->profile().api_key.empty()},
+                {"server_configurable", state.ai.serving() && !state.ai.replaying},
+                {"connect_error", state.ai.connect_error},
                 {"connect_attempted", state.ai.connect_attempted},
                 {"ready", readiness.ready},
                 {"reason", readiness.reason},

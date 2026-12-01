@@ -248,10 +248,10 @@ AiError Client::classify(const std::string& path, long status, const nlohmann::j
             error.message = path + ": http " + std::to_string(status) +
                             (message.empty() ? "" : " - " + message);
             error.hint = profile_.api_key.empty()
-                             ? "this server wants a key and none was configured (set $THENOISE_API_KEY)"
+                             ? "this server wants a key; enter it in Server settings"
                              : "the key was sent as " +
                                    std::string(profile_.auth == "query" ? "?api_key=" : "Authorization: Bearer") +
-                                   "; try the other form";
+                                   "; check the API key in Server settings";
             return error;
         case 404:
             error.kind = FailureClass::model_not_found;

@@ -218,7 +218,7 @@ struct ToolPaletteButton {
 };
 
 struct TutorialControls {
-    ScreenRect window{}, scene{}, picker{}, previous{}, next{}, play{}, replay{}, close{}, scrub{};
+    ScreenRect window{}, scene{}, heading{}, instruction{}, picker{}, previous{}, next{}, play{}, replay{}, close{}, scrub{};
 };
 
 struct AppState {
@@ -296,6 +296,7 @@ struct AppState {
     bool ai_workspace_docked = false;
     bool ai_workspace_settings_dirty = false;
     bool ai_workspace_placement_initialized = false;
+    bool server_settings_open = false;
     ScreenRect ai_workspace_window{};
     // The panel's picture cache, read out of it each frame it draws: how many thumbnails it has had to
     // resample since the run started.

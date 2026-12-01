@@ -82,6 +82,8 @@ void register_commands(AppState& state, CommandTable& table, dbg::DebugWire& wir
                                {"tutorial_controls", json{
                                    {"window", screen_json(state.tutorial_controls.window)},
                                    {"scene", screen_json(state.tutorial_controls.scene)},
+                                   {"heading", screen_json(state.tutorial_controls.heading)},
+                                   {"instruction", screen_json(state.tutorial_controls.instruction)},
                                    {"scrub", screen_json(state.tutorial_controls.scrub)},
                                    {"picker", screen_json(state.tutorial_controls.picker)},
                                    {"previous", screen_json(state.tutorial_controls.previous)},
@@ -119,6 +121,7 @@ void register_commands(AppState& state, CommandTable& table, dbg::DebugWire& wir
                                {"layer_cards", layer_cards_json(state)},
                                {"layer_panel", layer_panel_json(state)},
                                {"layer_split", json{{"upper_ratio", state.layer_panel_upper_ratio}}},
+                               {"server_settings_open", state.server_settings_open},
                                {"ai_workspace", json{{"open", state.ai_workspace_open},
                                                       {"visible", state.ai_workspace_visible},
                                                       {"docked", state.ai_workspace_docked},
