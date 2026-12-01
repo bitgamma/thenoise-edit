@@ -293,6 +293,8 @@ void draw_front_door(AppState& state, CommandTable& commands) {
         commands.invoke("ui.tutorial", json{{"action", "open"}});
     }
     ImGui::Spacing();
+    draw_server_connection(state, commands, commands.invoke("ai.intent", json::object()).value);
+    ImGui::Spacing();
 
     draw_welcome_content(state, commands, welcome);
     draw_tutorial(state, commands);

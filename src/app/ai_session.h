@@ -90,7 +90,8 @@ struct AiSession {
 std::uint64_t take_seed(AiSession& session);
 
 // Loads the tables and chooses a transport: recordings if `$NOISE_AI_FIXTURES` names a directory, the
-// live server if `$THENOISE_URL` is set, nothing otherwise. Called once by the host after it has set
+// native transport with the configured URL (environment override or saved preference), otherwise
+// offline. Called once by the host after it has set
 // `runtime_dir`; a failure to load is recorded in the session and reported by the commands that need it,
 // because a bad `roles.json` must not stop the editor.
 void open_ai_session(noise::AppState& state);

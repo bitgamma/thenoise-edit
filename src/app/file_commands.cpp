@@ -316,7 +316,7 @@ void register_file_commands(AppState& state, CommandTable& table) {
                           ? "AI server is not connected"
                           : state.ai.connect_error;
                       return fail("front_door.create", "Create Image requires a connected AI server: " +
-                               reason + ". Set $THENOISE_URL and reconnect.");
+                               reason + ". Open Server settings to connect.");
                   }
                   const CommandResult made = table.invoke(
                       "doc.new", json{{"width", form.width}, {"height", form.height}});

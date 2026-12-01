@@ -54,9 +54,9 @@ struct ServerProfile {
     std::string alternate_prefix_url_for(const std::string& path) const;
 };
 
-// The only way a profile is built without being typed into the UI: `$THENOISE_URL` and
-// `$THENOISE_API_KEY`. A missing URL is a refusal that names the variable; a missing key is allowed,
-// because a server on a trusted LAN may run without one.
+// Both the UI and the optional environment override use the same URL normalization.
+std::optional<ServerProfile> profile_from_url(const std::string& url, const std::string& api_key,
+                                              std::string& error);
 std::optional<ServerProfile> profile_from_environment(std::string& error);
 
 // Client-measured latency per `(model, size, steps)`, as an exponential moving average. The engine's
@@ -67,6 +67,7 @@ public:
     // Records one *real* run. A response that came back inside `kServerCacheHitCeilingS` is the server's
     // cache, and is counted separately rather than learned from.
     void observe(const std::string& model, Extent size, int steps, double seconds);
+    void clear();
 
     // This box's measured time for this exact shape, and nothing otherwise: the ETA is a promise about
     // waiting, and a scaled figure is not one this box has observed.

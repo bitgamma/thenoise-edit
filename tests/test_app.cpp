@@ -133,13 +133,19 @@ struct Harness {
         // The recorded server answers instead of a socket: `server.connect`, `ai.run` and `job.wait`
         // then exercise the transport, the queue and the failure classes against the shapes the dev box
         // was observed sending, and the default test run stays hermetic.
+        const auto previous_config = platform::env("NOISE_CONFIG_DIR");
         if (config_ == Config::recorded) {
             set_test_env("NOISE_AI_FIXTURES", fixtures);
         } else {
             unset_test_env("NOISE_AI_FIXTURES");
             unset_test_env("THENOISE_URL");
+            set_test_env("NOISE_CONFIG_DIR", state.runtime_dir);
         }
         app::open_ai_session(state);
+        if (config_ == Config::unconfigured) {
+            if (previous_config) set_test_env("NOISE_CONFIG_DIR", *previous_config);
+            else unset_test_env("NOISE_CONFIG_DIR");
+        }
         const app::HostHooks hooks{&stub_frame, [this] { ++quits; }};
         app::register_commands(state, table, wire, hooks);
     }
@@ -3169,11 +3175,17 @@ void test_the_selection_panel_runs_its_intent_through_one_command() {
     // server every frame would freeze the window on a connect timeout.
     CHECK(!read["connect_attempted"].get<bool>());
     CHECK(read["configured"].get<bool>());
+    CHECK(!read["connected"].get<bool>());
+    CHECK(read["replaying"].get<bool>());
+    CHECK(!read["base_url"].get<std::string>().empty());
+    CHECK(read["base_url"] == h.value("server.state", json::object())["base_url"]);
     std::fprintf(stderr, "  [mark C]\n");
     const json connected = h.value("ai.intent", json{{"connect", true}});
     CHECK(connected["connected"].get<bool>());
     CHECK(connected["connect_attempted"].get<bool>());
     CHECK(connected["ready"].get<bool>());
+    CHECK(connected["base_url"] == read["base_url"]);
+    CHECK(connected["connect_error"].get<std::string>().empty());
     const json& bounds = read["selection"]["bounds"];
     CHECK_EQ(bounds[0].get<int>(), 20);
     CHECK_EQ(bounds[2].get<int>(), 36);
@@ -3526,20 +3538,67 @@ void test_a_region_is_asked_at_its_own_size_and_says_when_it_is_not() {
     CHECK(log_line.find("pixel ceiling") != std::string::npos);
 }
 
-void test_an_unconfigured_server_names_the_variable() {
+void test_an_unconfigured_server_names_the_settings() {
     Harness h{Harness::Config::unconfigured};
     const CommandResult refused = h.run("server.connect", json::object());
     CHECK(!refused.ok);
-    CHECK(refused.error.find("THENOISE_URL") != std::string::npos);
+    CHECK(refused.error.find("Server settings") != std::string::npos);
 
     const json read = h.value("ai.intent", json{{"recipe", "inpaint-remove"}});
     CHECK(!read["configured"].get<bool>());
     CHECK(!read["connected"].get<bool>());
+    CHECK(!read["replaying"].get<bool>());
+    CHECK(read["base_url"].get<std::string>().empty());
     // A connect ask in this state reports the same refusal instead of inventing a transport error.
     const json asked = h.value("ai.intent", json{{"connect", true}});
     CHECK(!asked["connected"].get<bool>());
     CHECK(asked["connect_attempted"].get<bool>());
-    CHECK(asked["error"].get<std::string>().find("THENOISE_URL") != std::string::npos);
+    CHECK(asked["error"].get<std::string>().find("Server settings") != std::string::npos);
+}
+
+void test_server_settings_without_network() {
+    Harness h{Harness::Config::unconfigured};
+    const auto previous_config = platform::env("NOISE_CONFIG_DIR");
+    set_test_env("NOISE_CONFIG_DIR", h.state.runtime_dir);
+    const std::string address = "https://editor-test.invalid";
+    const std::string key = "not-a-real-api-key";
+    CHECK(!h.run("server.configure", json{{"url", "file:///tmp/image"}}).ok);
+    CHECK(!h.run("server.configure", json{{"url", "https://"}}).ok);
+    CHECK(!h.run("server.configure", json{{"url", address + "?api_key=bad"}}).ok);
+    CHECK(!h.run("server.configure", json{{"url", address}, {"api_key", "bad\nkey"}}).ok);
+    CHECK(!h.value("ai.intent", json::object())["configured"].get<bool>());
+    const json saved = h.value("server.configure", json{{"url", address + "/"}, {"api_key", key}});
+    CHECK_EQ(saved["base_url"].get<std::string>(), address + "/v1");
+    CHECK(saved["has_key"].get<bool>());
+    CHECK(!saved["connected"].get<bool>());
+    CHECK(saved.dump().find(key) == std::string::npos);
+    CHECK(h.value("server.state", json::object()).dump().find(key) == std::string::npos);
+    CHECK(h.value("ai.intent", json::object()).dump().find(key) == std::string::npos);
+    {
+        // Close the reader before server.configure atomically replaces config.json again.
+        // Windows does not allow the replacement while this stream holds the file open.
+        std::ifstream config_file(h.temp("config.json"));
+        REQUIRE(config_file.good());
+        const std::string saved_config((std::istreambuf_iterator<char>(config_file)),
+                                       std::istreambuf_iterator<char>());
+        CHECK(saved_config.find(key) == std::string::npos);
+    }
+    CHECK(!h.run("server.configure", json{{"url", "https://"}}).ok);
+    CHECK_EQ(h.value("ai.intent", json::object())["base_url"].get<std::string>(), address + "/v1");
+    CHECK(h.value("server.configure", json{{"url", address}})["has_key"].get<bool>());
+    CHECK(!h.value("server.configure", json{{"url", address + "/api/v1"}})["has_key"].get<bool>());
+    CHECK(h.value("server.configure", json{{"url", address}, {"api_key", key}})["has_key"].get<bool>());
+    AppState restored;
+    restored.runtime_dir = h.temp("restored");
+    restored.ai.resource_dir = NOISE_TEST_ASSETS_DIR;
+    app::open_ai_session(restored);
+    REQUIRE(restored.ai.client != nullptr);
+    CHECK_EQ(restored.ai.client->profile().base_url, address + "/v1");
+    CHECK(restored.ai.client->profile().api_key.empty());
+    CHECK(!restored.ai.connected);
+    CHECK(!h.value("server.configure", json{{"url", address}, {"api_key", ""}})["has_key"].get<bool>());
+    if (previous_config) set_test_env("NOISE_CONFIG_DIR", *previous_config);
+    else unset_test_env("NOISE_CONFIG_DIR");
 }
 
 void test_an_option_left_out_keeps_the_policy_the_table_asked_for() {
@@ -3803,7 +3862,7 @@ void test_create_image_without_ai_does_not_replace_the_document() {
     const std::uint64_t epoch = h.state.document_epoch;
     const CommandResult refused = h.run("front_door.create", json::object());
     CHECK(!refused.ok);
-    CHECK(refused.error.find("THENOISE_URL") != std::string::npos);
+    CHECK(refused.error.find("Server settings") != std::string::npos);
     CHECK_EQ(h.state.doc.width(), 64);
     CHECK_EQ(h.state.doc.height(), 32);
     CHECK_EQ(h.state.document_epoch, epoch);
@@ -5395,7 +5454,8 @@ int main() {
     test_the_selection_panel_runs_its_intent_through_one_command();
     test_each_ask_takes_its_own_seed_and_a_pin_holds_one();
     test_a_region_is_asked_at_its_own_size_and_says_when_it_is_not();
-    test_an_unconfigured_server_names_the_variable();
+    test_an_unconfigured_server_names_the_settings();
+    test_server_settings_without_network();
     test_an_option_left_out_keeps_the_policy_the_table_asked_for();
     test_the_remove_key_runs_the_whole_sequence_with_no_words();
     test_selection_edit_mode_follows_the_job_and_the_result_mask();

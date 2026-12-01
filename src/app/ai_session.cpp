@@ -11,6 +11,7 @@
 #include "ai/transport_curl.h"
 #endif
 #include "core/log.h"
+#include "io/config.h"
 #include "platform/platform.h"
 #include "platform/paths.h"
 
@@ -41,7 +42,18 @@ ai::ServerProfile session_profile(bool replaying) {
         recorded.base_url = kRecordedUrl;
         return recorded;
     }
-    log::warn("ai: " + error);
+    // An explicitly supplied environment address is an override for this launch only.
+    const auto override_url = platform::env("THENOISE_URL");
+    if (override_url && !override_url->empty()) {
+        log::warn("ai: " + error);
+        return ai::ServerProfile{};
+    }
+    const std::string saved = io::load_server_url();
+    if (!saved.empty()) {
+        profile = ai::profile_from_url(saved, "", error);
+        if (profile.has_value()) return *profile;
+        log::warn("ai: saved server address: " + error);
+    }
     return ai::ServerProfile{};
 }
 #endif

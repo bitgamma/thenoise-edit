@@ -11,8 +11,11 @@ cmake -B build && cmake --build build && ./build/noise-edit [file.noise | image.
 ctest --test-dir build                       # hermetic, opens no sockets
 ```
 
-`$THENOISE_URL` and `$THENOISE_API_KEY` point it at a Lemonade server; `$NOISE_AI_FIXTURES` points it at
-recorded responses instead. Without either it runs as an editor with no AI verbs available and says so.
+Open **Server settings...** in Welcome or AI Workspace, enter the URL of a running TheNoise
+(Lemonade) server and an optional API key, then choose **Save & Connect**. The address is remembered
+across launches; the API key stays in the current session. `$THENOISE_URL` and `$THENOISE_API_KEY`
+remain optional launch overrides for scripted use. `$NOISE_AI_FIXTURES` selects recorded responses.
+Without a connection, local image editing is still available.
 `--width` / `--height` / `--runtime` / `--debug-wire` exist for drivers, not for people.
 
 ### Windows (Visual Studio 2022, x64)

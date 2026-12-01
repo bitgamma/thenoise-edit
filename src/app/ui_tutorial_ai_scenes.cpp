@@ -85,6 +85,35 @@ void job_status(const Painter& p, const ui_theme::Palette& c, const char* verb,
     if (working) label(p, {kPanelX + 176, 92, 81, 25}, "Cancel", c, false);
 }
 
+void connection_header(const Painter& p, const ui_theme::Palette& c, bool configured,
+                       bool connected) {
+    p.text(kPanelX, 76, "TheNoise Server", color(c.text), 14);
+    p.circle(kPanelX + 129, 83, 4, color(connected ? c.success : c.text_disabled));
+    p.text(kPanelX + 141, 76, connected ? "Connected" : "Offline",
+           color(connected ? c.success : c.text_disabled), 13);
+    p.text(kPanelX, 96, configured ? "<configured server URL>" : "No server configured",
+           color(c.text_secondary), 12);
+}
+
+void connection_setup(const Painter& p, const ui_theme::Palette& c, bool submit) {
+    constexpr Box dialog{124, 48, 472, 233};
+    p.fill(dialog, color(c.raised), 5);
+    p.border(dialog, color(c.border_strong), 5);
+    p.text(140, 59, "Server settings", color(c.text), 17);
+    p.line(135, 85, 585, 85, color(c.border), 1);
+    p.text(140, 95, "Server URL", color(c.text), 14);
+    p.fill({140, 113, 440, 29}, color(c.base), 3);
+    p.border({140, 113, 440, 29}, color(submit ? c.border : c.accent), 3);
+    p.text(150, 121, "http(s)://<server address>", color(c.text), 14);
+    p.text(140, 151, "API key (optional)", color(c.text), 14);
+    p.fill({140, 169, 440, 29}, color(c.base), 3);
+    p.text(150, 177, submit ? "********" : "Enter key if required", color(c.text_secondary), 14);
+    p.text(140, 208, "URL saved locally; API key stays in this session.", color(c.text_secondary), 13);
+    label(p, {140, 238, 148, 29}, "Save & Connect", c, submit);
+    label(p, {298, 238, 86, 29}, "Cancel", c, false);
+    cursor(p, submit ? 211 : 301, submit ? 252 : 127, color(c.accent));
+}
+
 void generate_controls(const Painter& p, const ui_theme::Palette& c, float t) {
     p.text(kPanelX, 130, "Generate image", color(c.text), 15);
     p.text(kPanelX, 151, "Prompt", color(c.text_secondary), 12);
@@ -97,24 +126,40 @@ void generate_controls(const Painter& p, const ui_theme::Palette& c, float t) {
 
 } // namespace
 
-void ai_workspace_scene(const Painter& p, const ui_theme::Palette& c, float t) {
+void server_connection_scene(const Painter& p, const ui_theme::Palette& c, float t) {
     if (t < 0.18f) {
         editor_chrome(p, c, Icon::Move);
         landscape(p, kArtwork, {});
         layers(p, c, nullptr, true);
         menu_item(p, c, DemoMenu::window, "Window", "AI Workspace", 185);
-        caption(p, c, "1 / Open Window > AI Workspace (or select its dock tab)");
+        caption(p, c, "1 / Open AI Workspace, or use Server settings from Welcome");
         return;
     }
+    workspace_chrome(p, c, Icon::Move, {});
+    const bool connected = t >= 0.80f;
+    connection_header(p, c, connected, connected);
+    label(p, {kPanelX, 115, 145, 26}, "Server settings...", c, !connected);
+    if (t < 0.37f) {
+        cursor(p, kPanelX + 68, 128, color(c.accent));
+        caption(p, c, "2 / Click Server settings... to configure the connection");
+    } else if (!connected) {
+        const bool submit = t >= 0.60f;
+        connection_setup(p, c, submit);
+        caption(p, c, submit ? "4 / Enter the optional key and press Save & Connect" :
+                              "3 / Enter your running TheNoise server URL");
+    } else {
+        p.text(kPanelX, 156, "AI: Remove", color(c.text), 14);
+        p.text(kPanelX, 176, "The editor remembers the server URL.", color(c.text_secondary), 12);
+        caption(p, c, "5 / Green confirms the connection; Connect retries if offline");
+    }
+}
+
+void ai_workspace_scene(const Painter& p, const ui_theme::Palette& c, float t) {
     workspace_chrome(p, c, Icon::Move, {true, t > 0.84f, false});
-    if (t < 0.32f) {
-        p.text(kPanelX, 80, "AI offline", color(c.danger), 14);
-        label(p, {kPanelX + 96, 75, 96, 27}, "Connect", c, true);
-        cursor(p, kPanelX + 142, 89, color(c.accent));
-        caption(p, c, "2 / Connect to a configured Lemonade server");
-        return;
-    }
-    job_status(p, c, "AI: Generate", "working: new-image", t > 0.71f && t < 0.84f);
+    connection_header(p, c, true, true);
+    const bool working = t > 0.71f && t < 0.84f;
+    p.text(kPanelX, 114, working ? "working: new-image" : "AI: Generate", color(c.text_secondary), 12);
+    if (working) label(p, {kPanelX + 176, 108, 81, 21}, "Cancel", c, false);
     if (t < 0.84f) generate_controls(p, c, t);
     else {
         p.icon(Icon::CircleCheck, kPanelX, 141, 23, color(c.success));
@@ -122,8 +167,8 @@ void ai_workspace_scene(const Painter& p, const ui_theme::Palette& c, float t) {
         p.text(kPanelX, 178, "See the result in Layers", color(c.text_secondary), 13);
     }
     if (t > 0.35f && t < 0.71f) cursor(p, kPanelX + 54, t < 0.61f ? 180 : 260, color(c.accent));
-    caption(p, c, t < 0.71f ? "3 / Enter a prompt, choose style and aspect, then Generate" :
-                   t < 0.84f ? "4 / Wait for the request to finish" : "4 / The generated image is now in the document");
+    caption(p, c, t < 0.71f ? "1 / Enter a prompt, choose style and aspect, then Generate" :
+                   t < 0.84f ? "2 / Wait for the request to finish" : "3 / The generated image is now in the document");
 }
 
 void ai_edit_scene(const Painter& p, const ui_theme::Palette& c, TutorialScene scene, float t) {

@@ -628,8 +628,8 @@ void draw_ui(AppState& state, CommandTable& commands, gfx::Texture& canvas_textu
         state.ai_workspace_window = ScreenRect{};
     }
     state.reference_thumb_rebuilds = reference_thumbs.rebuilds;
-    // The selection bar explicitly raises itself; do not let it cover the tutorial modal.
-    if (!state.tutorial.is_open()) {
+    // The selection bar explicitly raises itself; keep it behind modal dialogs.
+    if (!state.tutorial.is_open() && !state.server_settings_open) {
         draw_verb_bar(state, commands);
     } else {
         state.verb_bar = {};

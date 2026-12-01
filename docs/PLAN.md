@@ -20,6 +20,16 @@ from selection verbs in the floating canvas bar. Local edits, job status, canvas
 geometry, resizing, resolution versions and the full-image Next AI Edit have separate
 illustrations. The floating editor verb bar is suppressed while the tour is open.
 
+Welcome and AI Workspace share the server settings dialog, configured URL and last
+handshake status (green or gray). `server.configure` validates and saves the URL
+in the existing preferences; its optional API key stays in the session and is
+never returned by the wire. Environment variables remain an optional launch
+override. The same client and queue are retained; changing the profile requires
+an idle queue, resets endpoint discovery and clears the old server's latency
+samples when the address changes. Connect uses the existing handshake. The tour
+illustrates this UI workflow and aligns its title, art and instructions in one
+responsive column. The browser remains local-only.
+
 The presentation clock lives in `app/tutorial.*`, independently of the document,
 undo stack and AI jobs. `ui.tutorial` exposes the same actions used by the dialog;
 `app.state.tutorial_controls` exposes its geometry for native GUI regression tests.

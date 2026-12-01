@@ -11,7 +11,7 @@ class CommandTable;
 namespace noise::app {
 
 enum class TutorialScene {
-    start, workspace, ai_workspace, selection, paint, heal, remove, change, fill, blend,
+    start, workspace, server_connection, ai_workspace, selection, paint, heal, remove, change, fill, blend,
     references, reference_sources, reference_edit, ai_jobs, layers, mask, framing,
     crop, resize, upscale, next_edit_size, export_image,
 };

@@ -10,6 +10,7 @@
 #include "ai/registry.h"
 #include "ai/server.h"
 #include "core/log.h"
+#include "io/config.h"
 #include "io/file.h"
 #include "io/png.h"
 
@@ -17,6 +18,7 @@
 
 #include <algorithm>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace noise::app {
@@ -27,15 +29,71 @@ using nlohmann::json;
 
 CommandResult need_queue(const char* command, const AppState& state) {
     if (state.ai.jobs == nullptr) {
-        return fail(command, "there is no server to ask: set $THENOISE_URL (and $THENOISE_API_KEY), or "
-                             "point $NOISE_AI_FIXTURES at recordings to replay");
+        return fail(command, state.ai.connect_error.empty()
+            ? "AI server unavailable; open Server settings in the native editor"
+            : state.ai.connect_error);
     }
     return command_ok(json::object());
+}
+
+bool server_busy(AiSession& session) {
+    session.jobs->pump();
+    const auto jobs = session.jobs->all();
+    return std::any_of(jobs.begin(), jobs.end(), [](const ai::JobRecord& job) {
+        return !ai::job_state_is_terminal(job.state);
+    });
+}
+
+CommandResult configure_server(AppState& state, const json& args) {
+    AiSession& session = state.ai;
+    if (!session.serving() || session.replaying) {
+        return fail("server.configure", "Server settings are available for the native live transport only");
+    }
+    if (!args.contains("url") || !args["url"].is_string() ||
+        (args.contains("api_key") && !args["api_key"].is_string())) {
+        return fail("server.configure", "Expected a server URL and an optional API key as strings");
+    }
+    std::string error;
+    const auto parsed = ai::profile_from_url(args["url"].get<std::string>(),
+                                             args.value("api_key", std::string()), error);
+    if (!parsed) return fail("server.configure", error);
+    if (server_busy(session)) {
+        return fail("server.configure", "Wait for running or queued AI jobs before changing the server");
+    }
+    ai::ServerProfile profile = session.client->profile();
+    const bool new_address = profile.base_url != parsed->base_url;
+    const std::string key = args.contains("api_key") || new_address ? parsed->api_key : profile.api_key;
+    const bool changed = new_address || key != profile.api_key;
+    if (!io::save_server_url(parsed->base_url, error)) {
+        return fail("server.configure", "Could not save server settings: " + error);
+    }
+    if (changed) {
+        profile.base_url = parsed->base_url;
+        profile.api_key = key;
+        if (new_address) profile.auth = parsed->auth;
+        session.client->set_profile(std::move(profile));
+        session.connected = false;
+        session.connect_error.clear();
+        session.health = {};
+        if (session.registry != nullptr) {
+            session.registry->update({});
+            session.registry->set_loaded({});
+        }
+        if (new_address) session.jobs->reset_server_latency();
+    }
+    session.connect_attempted = true;
+    state.ai_intent.error.clear();
+    return command_ok(json{{"base_url", parsed->base_url}, {"connected", session.connected},
+                           {"has_key", !key.empty()}});
 }
 
 }  // namespace
 
 void register_ai_job_commands(AppState& state, CommandTable& table) {
+    table.add("server.configure", "Save the URL and configure the session API key", {},
+              {"url", "api_key"}, [&state](const json& args) -> CommandResult {
+                  return configure_server(state, args);
+              });
     // The handshake `ARCHITECTURE.md`'s AI path describes: alive? what version? what is loaded? then the model list,
     // then the roles resolve against it. Nothing here swaps a model - that is `server.load`, priced and
     // explicit, because a swap costs tens of seconds on a shared box.
@@ -48,30 +106,32 @@ void register_ai_job_commands(AppState& state, CommandTable& table) {
         if (!guard.ok) {
             return guard;
         }
-        if (!state.ai.registry) {
-            return fail("server.connect",
-                        state.ai.roles_error.empty() ? "no role table is loaded"
-                                                     : state.ai.roles_error);
+        if (server_busy(state.ai)) {
+            return fail("server.connect", "Wait for running or queued AI jobs before reconnecting");
         }
-        // Named before a request is attempted: an empty URL reaches libcurl as "unsupported protocol",
-        // which is true of the string and useless about the cause.
+        if (!state.ai.registry) {
+            state.ai.connected = false;
+            state.ai.connect_error = state.ai.roles_error.empty() ? "no role table is loaded"
+                                                                   : state.ai.roles_error;
+            return fail("server.connect", state.ai.connect_error);
+        }
         if (state.ai.client->profile().base_url.empty()) {
-            return fail("server.connect",
-                        "no server is configured - set $THENOISE_URL (and $THENOISE_API_KEY "
-                        "if the server demands one)");
+            state.ai.connected = false;
+            state.ai.connect_error = "No server configured. Open Server settings and enter its URL.";
+            return fail("server.connect", state.ai.connect_error);
         }
         ai::AiError error;
         const std::optional<ai::ServerHealth> health = state.ai.client->health(error);
         if (!health.has_value()) {
             state.ai.connected = false;
-            state.ai.connect_error = error.message;
-            return fail("server.connect", error.message + (error.hint.empty() ? "" : " - " + error.hint));
+            state.ai.connect_error = error.message + (error.hint.empty() ? "" : " - " + error.hint);
+            return fail("server.connect", state.ai.connect_error);
         }
         const std::optional<std::vector<ai::ModelEntry>> models = state.ai.client->models(error);
         if (!models.has_value()) {
             state.ai.connected = false;
-            state.ai.connect_error = error.message;
-            return fail("server.connect", error.message + (error.hint.empty() ? "" : " - " + error.hint));
+            state.ai.connect_error = error.message + (error.hint.empty() ? "" : " - " + error.hint);
+            return fail("server.connect", state.ai.connect_error);
         }
         state.ai.health = *health;
         state.ai.connected = true;

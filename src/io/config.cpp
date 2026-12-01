@@ -140,4 +140,16 @@ bool save_theme(Theme theme, std::string& error) {
     return write_config(config, error);
 }
 
+std::string load_server_url() {
+    const json config = read_config();
+    return config.contains("server_url") && config.at("server_url").is_string()
+        ? config.at("server_url").get<std::string>() : std::string();
+}
+
+bool save_server_url(const std::string& url, std::string& error) {
+    json config = read_config();
+    config["server_url"] = url;
+    return write_config(config, error);
+}
+
 }  // namespace noise::io

@@ -183,7 +183,15 @@ void draw_ai_action_notice(AppState& state, CommandTable& commands) {
     ImGui::TextColored(ui_theme::palette(state.ui_theme).danger, "AI action unavailable");
     ImGui::TextWrapped("%s", error.c_str());
     if (!intent.value("configured", false)) {
-        ImGui::TextDisabled("Set $THENOISE_URL and restart the editor.");
+        if (intent.value("server_configurable", false)) {
+            if (ImGui::Button("Open AI Workspace")) {
+                commands.invoke("ui.ai_workspace", json{{"open", true}, {"focus", true}});
+                action_notice_visible = false;
+            }
+            ImGui::SameLine();
+        } else {
+            ImGui::TextDisabled("AI requires the native editor.");
+        }
     } else if (!intent.value("connected", false)) {
         if (ImGui::Button("Retry connection")) {
             commands.invoke("ai.intent", json{{"connect", true}});

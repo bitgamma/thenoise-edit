@@ -37,6 +37,7 @@ void request_image_dialog(ImageDialog dialog);
 void draw_image_dialogs(AppState& state, CommandTable& commands);
 void draw_ai_references(AppState& state, CommandTable& commands, ReferenceThumbs& thumbs,
                         const nlohmann::json& intent);
+void draw_server_connection(AppState& state, CommandTable& commands, const nlohmann::json& view);
 void draw_ai_status_line(AppState& state, CommandTable& commands, const nlohmann::json& view);
 void draw_layers_panel(AppState& state, CommandTable& commands, LayerThumbs& thumbs);
 float layer_panel_upper_height(float panes_height, double upper_ratio);

@@ -16,8 +16,8 @@ import wire_input as wi
 WIDTH, HEIGHT = 1100, 800
 ESCAPE = 0xFF1B
 CTRL = 0xFFE3
-REFERENCE_TITLES = {"Add an AI reference image", "Organize reference images",
-                    "Use Image 2 in a local edit"}
+MULTISTAGE_TITLES = {"Connect to TheNoise Server", "Add an AI reference image",
+                     "Organize reference images", "Use Image 2 in a local edit"}
 CAPTURE_POSITIONS = (0.08, 0.25, 0.50, 0.65, 0.95)
 
 
@@ -104,17 +104,17 @@ def run(wire: wd.Wire, injector: wi.Injector, output: pathlib.Path | None) -> No
     scrubbed = state(wire)
     require(scrubbed["playback"] == "paused" and 0.35 < scrubbed["progress"] < 0.80,
             "time slider seeks inside the chapter and pauses")
-    reference_chapters = set()
+    multistage_chapters = set()
     for theme in ("dark", "light"):
         wire.call("ui.theme", {"theme": theme})
         wd.settle(wire, 4)
         for chapter in range(1, state(wire)["count"] + 1):
             info = action(wire, "seek", chapter=chapter)
             title = info["title"]
-            is_reference = title in REFERENCE_TITLES
-            if is_reference:
-                reference_chapters.add(title)
-            positions = CAPTURE_POSITIONS if is_reference or output is not None else (0.55,)
+            is_multistage = title in MULTISTAGE_TITLES
+            if is_multistage:
+                multistage_chapters.add(title)
+            positions = CAPTURE_POSITIONS if is_multistage or output is not None else (0.55,)
             hashes = set()
             for position in positions:
                 action(wire, "scrub", progress=position)
@@ -126,23 +126,33 @@ def run(wire: wd.Wire, injector: wi.Injector, output: pathlib.Path | None) -> No
                 wd.check_frame_budget(app_state, f"tutorial {theme} chapter {chapter}")
                 region = [round(v) for v in app_state["tutorial_controls"]["scene"]]
                 require(region[2] > 0 and region[3] > 0, "tutorial illustration is drawn")
-                if is_reference:
-                    capture = wire.call("screenshot", {"region": region, "name": "reference-frame"})
+                controls = app_state["tutorial_controls"]
+                x, _, w, _ = controls["scene"]
+                wx, _, ww, _ = controls["window"]
+                require(x >= wx and x + w <= wx + ww + 1, "illustration fits the dialog")
+                for name in ("heading", "instruction"):
+                    tx, _, tw, _ = controls[name]
+                    require(abs(tx - x) <= 1 and tx + tw <= x + w + 1,
+                            f"{name} shares the illustration's column")
+                if is_multistage:
+                    capture = wire.call("screenshot", {"region": region, "name": "tutorial-stage"})
                     hashes.add(capture["sha256"])
                 if output is not None:
                     name = f"{theme}-{chapter:02d}-{round(position * 100):02d}"
                     capture = wire.call("screenshot", {"name": name})
                     shutil.copyfile(capture["path"], output / f"{name}.png")
-            if is_reference:
-                require(len(hashes) >= 3, f"{theme}: {title} shows at least three distinct stages")
-    require(reference_chapters == REFERENCE_TITLES, "all three reference workflows are illustrated")
+            if is_multistage:
+                minimum = 5 if title == "Connect to TheNoise Server" else 3
+                require(len(hashes) >= minimum, f"{theme}: {title} shows {minimum} distinct stages")
+    require(multistage_chapters == MULTISTAGE_TITLES, "connection and reference workflows are illustrated")
     click(wire, injector, "close")
     require(not state(wire)["open"], "Close tutorial returns to the editor")
     require(wire.call("doc.get") == baseline, "pixels, selection, layers and history are unchanged")
     require(wire.call("job.list")["jobs"] == jobs, "tutorial did not create an AI job")
     require(wire.call("ai.references") == references, "reference list and cached images are unchanged")
     current_intent = wire.call("ai.intent")
-    for key in ("recipe", "vars", "include_references", "additional_references"):
+    for key in ("recipe", "vars", "include_references", "additional_references",
+                "connected", "configured", "connect_attempted", "base_url", "replaying"):
         require(current_intent[key] == intent[key], f"AI intent {key} is unchanged")
 
 

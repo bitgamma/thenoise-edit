@@ -27,4 +27,8 @@ std::string theme_name(Theme theme);
 bool theme_from_name(const std::string& name, Theme& theme);
 bool save_theme(Theme theme, std::string& error);
 
+// Only the address is persisted. API keys belong to the live session, not config.json.
+std::string load_server_url();
+bool save_server_url(const std::string& url, std::string& error);
+
 }  // namespace noise::io

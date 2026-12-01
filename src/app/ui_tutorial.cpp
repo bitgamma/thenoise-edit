@@ -15,7 +15,6 @@ using nlohmann::json;
 constexpr const char* kTutorialPopup = "Tutorial";
 constexpr float kTourWidth = 820.0f;
 constexpr float kTourHeight = 650.0f;
-constexpr float kMinSceneHeight = 190.0f;
 constexpr float kMaxSceneHeight = 320.0f;
 constexpr float kViewportMargin = 16.0f;
 constexpr float kProgressHeight = 5.0f;
@@ -78,27 +77,31 @@ void draw_progress(const Tutorial& tour, const ui_theme::Palette& c) {
 void draw_chapter_body(const Tutorial& tour, const ui_theme::Palette& c, io::Theme theme,
                        TutorialControls& controls) {
     const TutorialChapter& chapter = tutorial_chapters()[tour.chapter()];
+    const float available = std::max(1.0f, ImGui::GetContentRegionAvail().x);
+    const float width = tutorial_scene_width(available, kMaxSceneHeight);
+    const float inset = (available - width) * 0.5f;
+    if (inset > 0) ImGui::Indent(inset);
+    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + width);
     ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase * kHeadingScale);
     ImGui::TextWrapped("%s", chapter.title);
+    controls.heading = item_rect();
     ImGui::PopFont();
     ImGui::PushStyleColor(ImGuiCol_Text, c.accent_hover);
     ImGui::TextWrapped("%s", chapter.location);
     ImGui::PopStyleColor();
     ImGui::Spacing();
     const std::string tip = std::string("Tip: ") + chapter.tip;
-    const ImVec2 avail = ImGui::GetContentRegionAvail();
-    const float text_height = ImGui::CalcTextSize(chapter.instruction, nullptr, false, avail.x).y +
-                              ImGui::CalcTextSize(tip.c_str(), nullptr, false, avail.x).y;
-    const float scene_height = std::clamp(avail.y - text_height - 5 * ImGui::GetStyle().ItemSpacing.y,
-                                          kMinSceneHeight, kMaxSceneHeight);
-    draw_tutorial_scene(chapter.scene, tour.progress(), theme, scene_height);
+    draw_tutorial_scene(chapter.scene, tour.progress(), theme, width);
     controls.scene = item_rect();
     ImGui::Spacing();
     ImGui::TextWrapped("%s", chapter.instruction);
+    controls.instruction = item_rect();
     ImGui::Spacing();
     ImGui::PushStyleColor(ImGuiCol_Text, c.text_secondary);
     ImGui::TextWrapped("%s", tip.c_str());
     ImGui::PopStyleColor();
+    ImGui::PopTextWrapPos();
+    if (inset > 0) ImGui::Unindent(inset);
 }
 
 void draw_controls(const Tutorial& tour, CommandTable& commands, const ui_theme::Palette& c,
@@ -154,7 +157,9 @@ void draw_tutorial_content(AppState& state, CommandTable& commands) {
     if (!ImGui::IsWindowAppearing()) {
         tour.advance(std::min(static_cast<double>(ImGui::GetIO().DeltaTime), kMaxFrameSeconds));
     }
-    ImGui::TextColored(c.text_secondary, "GUIDED TOUR  /  Illustrated examples, no live edits");
+    ImGui::PushStyleColor(ImGuiCol_Text, c.text_secondary);
+    ImGui::TextWrapped("GUIDED TOUR  /  Illustrated examples, no live edits");
+    ImGui::PopStyleColor();
     draw_chapter_picker(tour, commands, state.tutorial_controls);
     const float footer = 3 * ImGui::GetFrameHeight() + kProgressHeight +
                          5 * ImGui::GetStyle().ItemSpacing.y;

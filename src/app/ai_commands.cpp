@@ -207,9 +207,9 @@ Attempt build_assembly(const char* command, AppState& state, const json& args, b
     }
     if (needs_server && !state.ai.serving()) {
         return Attempt{false, Assembly{},
-                       fail(command, "there is no server to ask: set $THENOISE_URL (and "
-                                     "$THENOISE_API_KEY), or point $NOISE_AI_FIXTURES at recordings to "
-                                     "replay")};
+                       fail(command, state.ai.connect_error.empty()
+                           ? "AI server unavailable; open Server settings in the native editor"
+                           : state.ai.connect_error)};
     }
     if (!args.contains("recipe") || !args.at("recipe").is_string()) {
         return Attempt{false, Assembly{},

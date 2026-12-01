@@ -1167,8 +1167,8 @@ Lemonade is usually remote (LAN), usually with `LEMONADE_API_KEY` set.
 ServerProfile (N of them, one active):
   name              "Studio"
   base_url          https://<server>:13305/v1         (http:// allowed on a trusted LAN)
-  api_key           from $THENOISE_API_KEY today (the keyring and the 0600 config file are designed
-                    and not built) — never in a .noise file, never in the repo, never in a log line
+  api_key           entered in Server settings or supplied by $THENOISE_API_KEY; session-only,
+                    never persisted in config.json, a .noise file, the repo or a log line
   timeout_connect   5 s
   timeout_request   max(600 s, 4 × wait), where the wait is this box's measured time for the exact shape
                     or, when the shape is new, its measured time for the model scaled by pixels × steps
@@ -1196,8 +1196,12 @@ not the visible tab does not draw at all, so a panel-driven handshake only fires
 One attempt is the whole cost when the machine is switched off - the connect timeout is paid on that one
 frame, not per frame - and `Connect` is the retry. The flag is session state (`AiSession`), not widget
 state, so a test can see the attempt and the UI holds no socket. With no URL configured the
-command refuses and names `$THENOISE_URL` — libcurl's "unsupported protocol" for an empty URL describes
-the string and hides the cause. A replay session needs no URL either: the transport answers locally and
+command directs the user to Server settings. `server.configure {url, api_key?}` validates and
+normalizes the URL, saves it as a preference and installs the session profile without sending a
+request. The UI then invokes `server.connect`. A change requires an idle job queue; the existing
+queue retains its records and the previous server's latency and endpoint discovery are reset.
+The optional environment override is read at launch. A replay session needs no URL either: the
+transport answers locally and
 the profile carries `http://recordings.invalid/v1`, because `.invalid` can never resolve and no real
 host may enter a log, a preview or a fixture.
 A server with **no `edit`-capable thenoise model** still supports: all local editing,

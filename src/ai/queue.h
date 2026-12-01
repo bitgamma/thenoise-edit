@@ -175,6 +175,7 @@ public:
     bool result_png(const std::string& id, std::vector<std::uint8_t>& png, std::string& error);
 
     const LatencyModel& latency() const { return latency_; }
+    void reset_server_latency() { latency_.clear(); }
     nlohmann::json json() const;
     std::string directory() const { return directory_; }
 

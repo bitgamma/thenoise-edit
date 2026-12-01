@@ -6,6 +6,7 @@
 
 namespace noise::app {
 
-void draw_tutorial_scene(TutorialScene scene, double progress, io::Theme theme, float max_height);
+float tutorial_scene_width(float available_width, float max_height);
+void draw_tutorial_scene(TutorialScene scene, double progress, io::Theme theme, float width);
 
 } // namespace noise::app
