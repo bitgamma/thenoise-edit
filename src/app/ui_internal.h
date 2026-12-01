@@ -52,6 +52,7 @@ float client_titlebar_controls_width();
 void draw_client_titlebar_drag(std::string_view filename, float width);
 void draw_client_window_controls(AppState& state, CommandTable& commands);
 void draw_front_door(AppState& state, CommandTable& commands);
+void draw_tutorial(AppState& state, CommandTable& commands);
 void draw_quit_guard(AppState& state, CommandTable& commands);
 
 }

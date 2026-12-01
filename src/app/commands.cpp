@@ -37,6 +37,7 @@ void register_commands(AppState& state, CommandTable& table, dbg::DebugWire& wir
     register_pointer_commands(state, table);
     register_view_commands(state, table);
     register_file_commands(state, table);
+    register_tutorial_commands(state.tutorial, table);
 
     table.add("app.state", "Report application, document and view state", {}, {},
               [&state, &wire](const json&) -> CommandResult {
@@ -78,6 +79,16 @@ void register_commands(AppState& state, CommandTable& table, dbg::DebugWire& wir
                                {"framebuffer", json::array({state.framebuffer.w, state.framebuffer.h})},
                                {"document", doc},
                                {"front_door", front_door_json(state)},
+                               {"tutorial_controls", json{
+                                   {"window", screen_json(state.tutorial_controls.window)},
+                                   {"scene", screen_json(state.tutorial_controls.scene)},
+                                   {"scrub", screen_json(state.tutorial_controls.scrub)},
+                                   {"picker", screen_json(state.tutorial_controls.picker)},
+                                   {"previous", screen_json(state.tutorial_controls.previous)},
+                                   {"next", screen_json(state.tutorial_controls.next)},
+                                   {"play", screen_json(state.tutorial_controls.play)},
+                                   {"replay", screen_json(state.tutorial_controls.replay)},
+                                   {"close", screen_json(state.tutorial_controls.close)}}},
                                // The question a driver has to answer before the app will leave.
                                {"quit_pending", state.quit_pending},
                                {"brush", brush_json(state)},

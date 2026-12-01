@@ -435,6 +435,17 @@ void event(const sapp_event* ev) {
     // and the pointer is always over UI chrome, so acting on it would drop every key
     // before a shortcut could see it.
     simgui_handle_event(ev);
+    if (g.state.tutorial.is_open()) {
+        if (ev->type == SAPP_EVENTTYPE_QUIT_REQUESTED) {
+            invoke_command("ui.tutorial", json{{"action", "close"}}, "close the tutorial");
+        } else {
+            if (ev->type == SAPP_EVENTTYPE_KEY_DOWN &&
+                ev->key_code == SAPP_KEYCODE_ESCAPE && !ev->key_repeat) {
+                invoke_command("ui.tutorial", json{{"action", "close"}}, "close the tutorial");
+            }
+            return;
+        }
+    }
     // A file dropped on the window is the desktop handing over a path, and the only honest answer is
     // to put the picture under the pointer. XDND is sokol's job; the placement and the layer are the
     // same command a wire client or a future picker calls.
@@ -479,6 +490,7 @@ void event(const sapp_event* ev) {
     // Escape answers the dialog in front of the person rather than the application: at the front door
     // it means "never mind", and `app.quit` on the same key would throw away the run.
     if (ev->type == SAPP_EVENTTYPE_KEY_DOWN && ev->key_code == SAPP_KEYCODE_ESCAPE) {
+        if (ev->key_repeat) return;
         if (g.state.ask_verb) {
             invoke_command("verb.ask", json{{"show", "close"}}, "close the phrase box");
             return;
@@ -584,6 +596,7 @@ int main(int argc, char** argv) {
 
 #ifdef __EMSCRIPTEN__
 extern "C" EMSCRIPTEN_KEEPALIVE void noise_web_dropped(const char* path) {
+    if (g.state.tutorial.is_open()) return;
     if (path == nullptr || path[0] == '\0') { return; }
     if (g.state.doc.empty()) {
         invoke_command("doc.open", nlohmann::json{{"path", path}}, "browser file drop");
@@ -599,6 +612,7 @@ extern "C" EMSCRIPTEN_KEEPALIVE void noise_web_dropped(const char* path) {
 
 #ifdef __EMSCRIPTEN__
 extern "C" EMSCRIPTEN_KEEPALIVE void noise_web_action(int action) {
+    if (g.state.tutorial.is_open()) return;
     switch (action) {
         case 0:
             invoke_command("file.pick", nlohmann::json{{"for", "open"}}, "browser Open");

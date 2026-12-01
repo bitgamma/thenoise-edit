@@ -346,7 +346,9 @@ void draw_canvas(AppState& state, CommandTable& commands, gfx::Texture& canvas_t
     const bool hovered = update_canvas_pointer(state, origin, io);
     if (!state.doc.empty()) {
         draw_document(list, state, canvas_texture, checker, tint, mask_tint, origin, avail, io);
-        handle_canvas_input(state, commands, origin, io, hovered);
+        if (!state.tutorial.is_open()) {
+            handle_canvas_input(state, commands, origin, io, hovered);
+        }
     }
     ImGui::EndChild();
     ImGui::End();

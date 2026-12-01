@@ -8,6 +8,7 @@
 #include "app/new_document.h"
 #include "app/pointer.h"
 #include "app/selection_edit.h"
+#include "app/tutorial.h"
 
 #include "core/brush.h"
 #include "core/document.h"
@@ -216,9 +217,15 @@ struct ToolPaletteButton {
     ScreenRect screen{};
 };
 
+struct TutorialControls {
+    ScreenRect window{}, scene{}, picker{}, previous{}, next{}, play{}, replay{}, close{}, scrub{};
+};
+
 struct AppState {
     Document doc;
     io::Theme ui_theme = io::Theme::dark;
+    app::Tutorial tutorial;
+    TutorialControls tutorial_controls;
     // The brush the next stroke uses, and the one the last stroke ran with: the status bar
     // and the wire read this, so a screenshot can be reproduced from the state alone.
     Brush brush = kBrushDefaults;
