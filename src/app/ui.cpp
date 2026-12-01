@@ -333,10 +333,14 @@ void draw_window_menu(AppState& state, CommandTable& commands) {
     ImGui::EndMenu();
 }
 
-void draw_help_menu() {
+void draw_help_menu(CommandTable& commands) {
     if (!ImGui::BeginMenu("Help")) {
         return;
     }
+    if (ImGui::MenuItem("Tutorial...")) {
+        commands.invoke("ui.tutorial", json{{"action", "open"}});
+    }
+    ImGui::Separator();
     if (ImGui::MenuItem("About TheNoise-Edit")) {
         about_open = true;
     }
@@ -400,7 +404,7 @@ void draw_application_menu(AppState& state, CommandTable& commands,
     align_menu(); draw_select_menu(state, commands);
     align_menu(); draw_view_menu(state, commands);
     align_menu(); draw_window_menu(state, commands);
-    align_menu(); draw_help_menu();
+    align_menu(); draw_help_menu(commands);
     if (enlarged_menus) ImGui::PopFont();
 
     const float right_edge = ImGui::GetWindowContentRegionMax().x;
@@ -547,6 +551,7 @@ void draw_ui(AppState& state, CommandTable& commands, gfx::Texture& canvas_textu
         state.ai_workspace_settings_dirty = false;
     }
     state.ai_references_rect = ScreenRect{};
+    state.tutorial_controls = TutorialControls{};
     draw_front_door(state, commands);
     draw_quit_guard(state, commands);
 
@@ -623,7 +628,13 @@ void draw_ui(AppState& state, CommandTable& commands, gfx::Texture& canvas_textu
         state.ai_workspace_window = ScreenRect{};
     }
     state.reference_thumb_rebuilds = reference_thumbs.rebuilds;
-    draw_verb_bar(state, commands);
+    // The selection bar explicitly raises itself; do not let it cover the tutorial modal.
+    if (!state.tutorial.is_open()) {
+        draw_verb_bar(state, commands);
+    } else {
+        state.verb_bar = {};
+        state.verb_ask = {};
+    }
     draw_status_bar(state, ai_view);
     draw_image_dialogs(state, commands);
     draw_about_window();
@@ -631,6 +642,7 @@ void draw_ui(AppState& state, CommandTable& commands, gfx::Texture& canvas_textu
         ImGui::SetWindowFocus(kWindowLayers);
         state.layers_focus_requested = false;
     }
+    if (state.front_door == FrontDoor::closed) draw_tutorial(state, commands);
 }
 
 }

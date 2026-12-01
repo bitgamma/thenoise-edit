@@ -8,6 +8,27 @@ upscaling are implemented; best-quality generative upscaling remains a separate 
 prior 2026-10-26 notes below remain historical.
 `AGENTS.md` is normative and outranks this file.
 
+## 2026-12-01 - Guided tutorial
+
+Help > Tutorial (also available from Welcome) presents short, animated, illustrated
+chapters using the existing ImGui theme. Manual navigation plays a single chapter;
+Play tour advances through the remaining chapters, with pause, replay and direct
+chapter selection, and a per-chapter time slider pauses at a chosen frame. Escape or
+Close returns to the editor without modifying it. The expanded tour distinguishes
+AI References in the AI Workspace (file picker, layer source, ordering and inclusion)
+from selection verbs in the floating canvas bar. Local edits, job status, canvas
+geometry, resizing, resolution versions and the full-image Next AI Edit have separate
+illustrations. The floating editor verb bar is suppressed while the tour is open.
+
+The presentation clock lives in `app/tutorial.*`, independently of the document,
+undo stack and AI jobs. `ui.tutorial` exposes the same actions used by the dialog;
+`app.state.tutorial_controls` exposes its geometry for native GUI regression tests.
+The artwork is procedural: no model calls, assets, codecs or new dependencies.
+This preserves the existing document/command/render separation. Model and command
+regression tests and a native GUI probe cover navigation, scrubbing, document/reference
+isolation and multiple animation frames in both themes.
+The native build and visual probe still require verification on a build-capable host.
+
 ## 2026-11-22 - AI Workspace docking
 
 **Architecture verdict:** The AI Workspace is a peer ImGui dock window, not a section of the

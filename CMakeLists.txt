@@ -269,6 +269,8 @@ add_library(noise_app STATIC
     src/app/verb_bar.cpp
     src/app/selection_edit.cpp
     src/app/verb_fields.cpp
+    src/app/tutorial.cpp
+    src/app/tutorial_commands.cpp
     src/app/tools/brush.cpp
     src/app/tools/cover.cpp
     src/app/tools/move.cpp
@@ -309,6 +311,10 @@ add_library(noise_ui STATIC
     src/app/ui_text.cpp
     src/app/ui_tool_panel.cpp
     src/app/ui_tool_settings.cpp
+    src/app/ui_tutorial.cpp
+    src/app/ui_tutorial_scene.cpp
+    src/app/ui_tutorial_ai_scenes.cpp
+    src/app/ui_tutorial_geometry_scenes.cpp
     src/app/ui_verbs.cpp
     src/app/ui_references.cpp
     src/app/verb_bar_draw.cpp

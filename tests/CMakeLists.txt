@@ -14,6 +14,8 @@ add_executable(test_image test_image.cpp)
 add_executable(test_command test_command.cpp)
 add_executable(test_wire test_wire.cpp)
 add_executable(test_app test_app.cpp)
+add_executable(test_tutorial test_tutorial.cpp)
+add_executable(test_tutorial_commands test_tutorial_commands.cpp)
 add_executable(test_file_dialog test_file_dialog.cpp)
 add_executable(test_shortcut test_shortcut.cpp)
 add_executable(test_brush test_brush.cpp)
@@ -77,6 +79,13 @@ target_link_libraries(test_ants PRIVATE noise_app noise_core noise_dbg)
 target_include_directories(test_ants PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_options(test_ants PRIVATE ${NOISE_TEST_CONVERSION_WARNINGS})
 add_test(NAME test_ants COMMAND test_ants)
+
+foreach(target test_tutorial test_tutorial_commands)
+    target_link_libraries(${target} PRIVATE noise_app)
+    target_include_directories(${target} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    target_compile_options(${target} PRIVATE ${NOISE_TEST_WARNINGS})
+    add_test(NAME ${target} COMMAND ${target})
+endforeach()
 
 # The container reader is a parser for files from elsewhere, so it gets the hostile-input
 # tests: crc, truncation, and a directory that lies.
@@ -220,6 +229,14 @@ if(Python3_Interpreter_FOUND AND NOT WIN32)
              COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/ai_offline_feedback_probe.py
                      --bin $<TARGET_FILE:noise-edit>)
     set_tests_properties(test_ai_offline_feedback_probe PROPERTIES
+                         SKIP_REGULAR_EXPRESSION "SKIP:"
+                         TIMEOUT 180
+                         DEPENDS noise-edit)
+
+    add_test(NAME test_tutorial_probe
+             COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/tutorial_probe.py
+                     --bin $<TARGET_FILE:noise-edit>)
+    set_tests_properties(test_tutorial_probe PROPERTIES
                          SKIP_REGULAR_EXPRESSION "SKIP:"
                          TIMEOUT 180
                          DEPENDS noise-edit)

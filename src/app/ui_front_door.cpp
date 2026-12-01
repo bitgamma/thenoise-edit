@@ -289,9 +289,13 @@ void draw_front_door(AppState& state, CommandTable& commands) {
     ImGui::PopFont();
     ImGui::TextDisabled(welcome ? "Start a new image or open an existing project."
                                 : "Set up your canvas and start creating.");
+    if (welcome && ImGui::Button("Take the guided tour")) {
+        commands.invoke("ui.tutorial", json{{"action", "open"}});
+    }
     ImGui::Spacing();
 
     draw_welcome_content(state, commands, welcome);
+    draw_tutorial(state, commands);
     ImGui::EndPopup();
     ImGui::PopStyleVar(2);
 }
