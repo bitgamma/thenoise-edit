@@ -35,16 +35,14 @@ inline constexpr CompositePolicy kCompositePolicy{std::nullopt, true, 6};
 inline constexpr int kAutoFeatherMinPx = 2;
 inline constexpr int kAutoFeatherMaxPx = 8;
 
-// A measured map is landed only if it clears both of these. They are the dev-box measurement
-// (docs/probes/2026-12-06-edit-drift-live.md): every real drift improved the locked surround by
-// 25-53% with the cells agreeing with one map to under 0.5 px, while the one configuration where the
-// estimate was known to be unstable bought 14% with cells 4.9 px off the map. A fit that cannot beat
-// doing nothing by `kAlignmentMinSurroundGain` has not shown that it exists.
+// A measured map is landed only if it beats doing nothing on the locked surround by this much. Every
+// real drift measured on the dev box (docs/probes/2026-12-06-edit-drift-live.md) improved that
+// agreement by 25-53%; the one configuration whose estimate was known to be unstable bought 14%. A map
+// that cannot beat doing nothing by this has not shown that it exists.
 inline constexpr double kAlignmentMinSurroundGain = 0.10;
 // ... and 10% of a surround that already agrees is nothing, so the gain also has to be worth seeing:
 // the round-trip floor of the engine measured in that probe was about 4 levels of 255.
 inline constexpr double kAlignmentMinSurroundPx = 0.5;
-inline constexpr double kAlignmentMaxScatterPx = 2.0;
 // The feather is a fraction of the feature it softens, so that the transition cannot eat the thing it
 // is softening: half of a radius lands on each side, so a feature ends up at most a quarter of its
 // own width in transition.

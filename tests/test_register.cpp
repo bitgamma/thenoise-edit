@@ -128,8 +128,10 @@ void test_the_region_that_was_redrawn_does_not_move_the_fit() {
     CHECK_NEAR(ignoring.alignment.scale_y, want.scale_y, 0.004);
     CHECK_NEAR(ignoring.alignment.shift_x, want.shift_x, 0.6);
     CHECK_NEAR(ignoring.alignment.shift_y, want.shift_y, 0.6);
+    // The peaks measured are capped by the buckets, not by how large the surround is: that is what
+    // keeps a 6000-px crop as cheap as a 600-px one.
     CHECK(ignoring.cells_used <=
-          kAlignmentSamplesPerAxis * kAlignmentSamplesPerAxis);
+          kAlignmentBucketsPerAxis * kAlignmentBucketsPerAxis);
 }
 
 void test_a_refusal_names_the_count_that_failed() {
@@ -229,21 +231,104 @@ void test_an_axis_that_does_not_pay_is_left_out_of_the_landing() {
     const Alignment drift{1.0, 1.03, 0.0, 0.0};
     const Image answer = resample_lanczos3_affine(context, drift);
 
-    const Landing honest = best_landing(context, answer, locked_all(), measure_alignment(context, answer, full).alignment);
+    const AlignmentMeasurement measured = measure_alignment(context, answer, full);
+    const Alignment fits[] = {measured.alignment, measured.robust};
+    const Landing honest = best_landing(context, answer, locked_all(), fits);
     CHECK(honest.note.find("landed by") != std::string::npos);
     CHECK_NEAR(honest.alignment.scale_y, 1.0 / drift.scale_y, 0.006);
 
     const Alignment bogus{0.90, 1.0 / drift.scale_y, 0.0, 0.0};
-    const Landing kept = best_landing(context, answer, locked_all(), bogus);
+    const Alignment one[] = {bogus};
+    const Landing kept = best_landing(context, answer, locked_all(), one);
     CHECK_EQ(kept.alignment.scale_x, 1.0);
     CHECK_NEAR(kept.alignment.scale_y, 1.0 / drift.scale_y, 0.006);
     CHECK(kept.note.find("the y axis") != std::string::npos);
     CHECK(kept.disagreement <
           *alignment_disagreement(context, resample_lanczos3_affine(answer, bogus), locked_all()));
 
-    const Landing nothing = best_landing(context, context, locked_all(), Alignment{});
+    const Alignment identity[] = {Alignment{}};
+    const Landing nothing = best_landing(context, context, locked_all(), identity);
     CHECK_EQ(alignment_is_identity(nothing.alignment), true);
     CHECK_EQ(nothing.disagreement, 0.0);
+}
+
+// A big edit leaves the surround as an L: locked on three sides, nothing where the model worked. Places
+// laid out as slices of the frame spend most of their number inside the redrawn region, where no pixel is
+// locked, and refuse a measurement that is plainly there - which is what an ordinary photo edit is.
+void test_the_surround_left_by_a_big_edit_is_measured_not_refused() {
+    const Image context = content(kFrame);
+    const Alignment applied{1.03, 1.02, -4.0, 2.0};
+    const Image answer = resample_lanczos3_affine(context, applied);
+    Mask locked(kFrame);
+    locked.fill(kMaskIn);
+    locked.op(Rect{0, 40, 480, 400}, MaskOp::subtract);
+
+    const AlignmentMeasurement got = measure_alignment(context, answer, locked);
+    const Alignment want = inverse_of(applied);
+    CHECK(got.measured);
+    CHECK(got.cells_used >= 4);
+    // Looser than the full-surround case, and knowingly: an L leaves the x scale measured over the
+    // narrow strip to one side of the edit, so its leverage is what it is. What has to hold is that the
+    // map is measured at all and lands the surround markedly closer - a frame refused here, or landed
+    // the wrong way, is the bug.
+    CHECK_NEAR(got.alignment.scale_x, want.scale_x, 0.01);
+    CHECK_NEAR(got.alignment.scale_y, want.scale_y, 0.006);
+    CHECK_NEAR(got.alignment.shift_x, want.shift_x, 1.5);
+    CHECK_NEAR(got.alignment.shift_y, want.shift_y, 0.8);
+
+    const double before = *alignment_disagreement(context, answer, locked);
+    const Alignment offered[] = {got.alignment, got.robust};
+    const Landing landed = best_landing(context, answer, locked, offered);
+    CHECK(landed.disagreement < before / 2.0);
+}
+
+// A small selection leaves a thin band of surround. Cells small enough to fit in that band are what
+// makes a crop this size measurable at all; with cells sized for a large frame there is nowhere for one
+// to sit and the crop is never measured, however clear the drift.
+void test_a_small_crop_with_a_thin_band_of_surround_is_measured() {
+    const Extent size{384, 336};
+    const Image context = content(size);
+    const Alignment applied{1.04, 1.04, 3.0, -2.0};
+    const Image answer = resample_lanczos3_affine(context, applied);
+    Mask locked(size);
+    locked.fill(kMaskIn);
+    locked.op(Rect{72, 64, 240, 208}, MaskOp::subtract);
+
+    const AlignmentMeasurement got = measure_alignment(context, answer, locked);
+    const Alignment want = inverse_of(applied);
+    CHECK(got.measured);
+    CHECK(got.cells_used >= 4);
+    CHECK_NEAR(got.alignment.scale_x, want.scale_x, 0.012);
+    CHECK_NEAR(got.alignment.shift_x, want.shift_x, 1.2);
+    CHECK(*alignment_disagreement(context, answer, locked) >
+          *alignment_disagreement(context, resample_lanczos3_affine(answer, got.alignment), locked));
+}
+
+// Two fits are offered and the surround picks, so a robust fit that threw away the wrong cells cannot
+// win its way in by being offered, and cannot lose the good fit by being offered second. The order of
+// the proposals is part of the claim: the surround decides, not the list.
+void test_the_surround_picks_the_better_fit_whichever_order_it_is_offered() {
+    const Image context = content(kFrame);
+    const Alignment drift{1.0, 1.03, 0.0, 0.0};
+    const Image answer = resample_lanczos3_affine(context, drift);
+    const Alignment good = measure_alignment(context, answer, locked_all()).alignment;
+    const Alignment terrible{1.12, 0.90, 20.0, -18.0};
+
+    const Alignment good_first[] = {good, terrible};
+    const Alignment terrible_first[] = {terrible, good};
+    const Landing first = best_landing(context, answer, locked_all(), good_first);
+    const Landing second = best_landing(context, answer, locked_all(), terrible_first);
+    CHECK_NEAR(first.disagreement, second.disagreement, 1e-9);
+    CHECK_NEAR(first.alignment.scale_x, second.alignment.scale_x, 1e-9);
+    CHECK_NEAR(first.alignment.scale_y, second.alignment.scale_y, 1e-9);
+    CHECK_NEAR(first.alignment.shift_y, second.alignment.shift_y, 1e-9);
+    // The good map's y axis is what pays; the terrible proposal's x axis - a 12% scale and 20 px of
+    // shift on a frame that has neither - is dropped rather than landed because it was in the list.
+    CHECK_EQ(first.alignment.scale_x, 1.0);
+    CHECK_NEAR(first.alignment.scale_y, 1.0 / drift.scale_y, 0.006);
+    CHECK_NEAR(first.alignment.shift_y, 0.0, 0.8);
+    CHECK(first.note.find("the y axis") != std::string::npos);
+    CHECK(first.disagreement < *alignment_disagreement(context, answer, locked_all()));
 }
 
 }  // namespace
@@ -256,5 +341,8 @@ int main() {
     test_disagreement_is_a_yardstick_and_says_when_it_has_none();
     test_a_reduced_analysis_plane_still_reports_full_size_pixels();
     test_an_axis_that_does_not_pay_is_left_out_of_the_landing();
+    test_the_surround_left_by_a_big_edit_is_measured_not_refused();
+    test_a_small_crop_with_a_thin_band_of_surround_is_measured();
+    test_the_surround_picks_the_better_fit_whichever_order_it_is_offered();
     return noise::test::summary(__FILE__);
 }

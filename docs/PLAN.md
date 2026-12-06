@@ -8,6 +8,73 @@ upscaling are implemented; best-quality generative upscaling remains a separate 
 prior 2026-10-26 notes below remain historical.
 `AGENTS.md` is normative and outranks this file.
 
+## 2026-12-06 — A real photograph refused its own map: the lattice, then the veto
+
+**Reported:** a seam still visible on a real photograph edited with the build that carries the
+de-drift path. The job had refused.
+
+**Seen without spending anything.** The answer of a finished job stays on disk
+(`ai/jobs/<id>-result.png`), and `ai.compose {image, apply: false}` replays a landing over the current
+selection: the same `compose_result`, the same region compile, no request. That is how a refusal on
+someone's photograph becomes a reproducible offline case, and it reproduced — the crop came back
+`[0, 710, 1792, 1616]`, byte-identical to the one the job had made.
+
+**What it was.** Two defects, both visible only on a real edit with a big coverage:
+
+- *The lattice.* Nine places, one centred in each of three slices, is a lattice laid out for a frame
+  that is mostly surround. A big edit swallows the middle: 3 of the 9 fell in the redrawn region and the
+  6 that survived were crowded to one side, which is both a short lever arm for a scale and the reason
+  the fit came back 6 cells deep.
+- *The veto.* `kAlignmentMaxScatterPx = 2.0` refused before the surround comparison that exists to make
+  that decision. The refusal said the cells disagreed by 4.77 px; the same composite's surround said
+  landing would have taken it from 13.74 to 11.90 levels. An ordinary photograph carries local
+  misregistration *inside* a global drift, so a scatter threshold tight enough to mean something on a
+  calibration target refuses the ordinary case — the same mistake as the pixel cap, an inferred bound
+  taken as a fact.
+
+**Landed.** Cells are laid on a lattice anchored at the outermost position that is legal on both ends
+and stepped between them: the extremes *are* the lever arm, and a lattice that starts at the frame
+corner loses them to the inset — on a 640x480 frame that cost a fifth of the measured scale. The plane
+is divided into `kAlignmentBucketsPerAxis²` buckets and the best place in each is measured, so a vote
+comes from every part of the surround that has one and the cost stays capped by the bucket count rather
+than by the frame. Every cell stands clear of the frame by the widest shift it could be searched for, since
+content beyond the frame edge is not in the answer and a peak there measures the resampler's edge
+handling. Two fits go to the surround — through every kept cell, and through the cells left after those
+refusing the first are dropped — and `best_landing` scores them axis by axis against doing nothing; the
+surround picks, which is the only party that can. The scatter gate survives only as a floor of last
+resort at `kAlignmentTranslationSpanPx`: cells further apart than the whole window they were searched in
+are not describing one map.
+
+**On a real photograph:** the captured answer — same document, same region, one request spent to have bytes
+to replay — went from refused to landed, 22 places of 90, `scale 1.0048/1.0013 shift 4.04/-1.02`, surround
+13.74 → 11.09 levels; the refusal before it and every number after it came off those bytes offline.
+Independently, measuring the user's own landed layer against its document, that edit's content sat 3–4.4 px
+off the document (worst
+at the boundary, which is where the eye looks) with a 2.5 px spread; the fit recovered a translation of the
+right sign and size and a scale of the right order.
+
+**Rejected on measurement, so nobody retries it.** Raising the locked-fraction gate from 0.25 to 0.95
+changed nothing on the photograph — the winning places are deep in the surround anyway — and on a
+thin-surround probe it threw the good places away and landed worse (8.63 against 6.16 levels). Using the
+centroid of each cell's locked mass as its moment arm was identical to the cell centre on every frame
+measured, and was reverted rather than shipped as an unmeasured refinement. Scoring two lattice phases
+was considered because the spread across offsets is real (9.2 to 11.8 levels on the photograph) but it
+doubles the measurement pass for a choice the surround already arbitrates; what ships instead is the
+second, trimmed fit.
+
+**What the seam is made of once the map lands.** On the same photograph: a full affine through the local
+shift field leaves 2.46 px of a 2.50 px spread — a global map explains almost none of the *variation*,
+only the drift — and the answer is 16–22% softer than the document in the same place (gradient-energy
+ratio 0.78–0.84). What a person still sees at a boundary after a correct landing is therefore local
+misregistration plus a detail step, neither of which any global map touches. The local-warp answer is
+still refused for the reason it was refused before (>4 DOF can reconcile a wrong answer); the photometric
+side — a low-frequency tonal match across the coverage, which cannot move a pixel — is unbuilt and is the
+cheapest remaining win, with the measured per-cell luma offset running 6–8 levels of 255.
+
+**Still open.** A small selection with a thin surround stays refused: one 384x336 crop offered 1 usable
+place out of 11. Whether that band can be measured at all — smaller cells, or cells weighted where their
+evidence actually is — is unmeasured, and refusing it is honest but not satisfying.
+
 ## 2026-12-06 - The compiler asks for what the document holds; no pixel cap survives
 
 **Reported:** edits over large images come back downscaled — the same picture, softer.
@@ -75,8 +142,9 @@ correct landing costs — `colour_match: true` already pays part of it.
 
 **Landed.** `core/register` measures the map - a lattice of correlation cells over the locked surround,
 one robust straight-line fit per axis, four numbers and no rotation - and `ai/compose` lands by it only
-where the map holds: cells agreeing with a single map to `kAlignmentMaxScatterPx`, and the locked
-surround's disagreement falling by both a relative and an absolute amount. Which *axes* land is decided
+where the map holds: the locked surround's disagreement falling by both a relative and an absolute
+amount. (The 3×3 lattice and the `kAlignmentMaxScatterPx` scatter gate described in this entry were
+replaced the same day; see the entry above.) Which *axes* land is decided
 separately, by scoring the map, each axis alone, and doing nothing against the same surround, because an
 axis with nothing to localise against yields a slope out of noise that can still improve the total.
 Every number in that decision reaches the wire with the composite (`composite.alignment`), along with a

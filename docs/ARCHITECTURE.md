@@ -166,15 +166,21 @@ src/
     register.{h,cpp}   measuring that `Alignment`: a global scale moves a cell of the picture by an
                        amount proportional to its distance from the centre, so the map is recoverable
                        from the best shift of each of a lattice of tapered cells - weighted normalised
-                       correlation by FFT, then two robust straight-line fits, one per axis. Cells are
-                       sample places rather than a tiling and the work happens on a capped analysis
-                       plane, which is what makes the cost independent of the document. A peak on the
-                       border of a cell's search window is reported as not measured. Rotation is
+                       correlation by FFT, then a straight-line fit per axis, offered twice: through every
+                       kept cell, and through the cells left after those refusing the first are dropped.
+                       The lattice is anchored at the outermost position legal on both ends, because those
+                       extremes are a scale's lever arm, and the plane is bucketed so one place per bucket
+                       is measured - the number of peaks, and with them the cost, is bounded by the bucket
+                       count and not by the document. A cell stands clear of the frame by the widest shift
+                       it could be searched for: past the frame's own edge the answer holds the resampler,
+                       not the picture. A peak on the border of a cell's search window is reported as not
+                       measured. Rotation is
                        deliberately not modelled: against a rotated target this declines to find a win
                        instead of inventing one, and a model with more degrees of freedom than four can
                        make an answer that is simply wrong appear to fit.
                        `alignment_disagreement` is the yardstick, and `best_landing` uses it to choose
-                       between the measured map, either axis on its own and doing nothing - a direction
+                       among every map offered, whole or one axis at a time, against doing nothing - a
+                       direction
                        the locked surround gives no evidence about must not move the document just
                        because a number came out of it.
     heal.{h,cpp}       (planned, M5) Telea / Chan fusion inpainting, local and offline: the half of the

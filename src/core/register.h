@@ -6,6 +6,7 @@
 #include "core/mask.h"
 
 #include <optional>
+#include <span>
 #include <string>
 
 namespace noise {
@@ -20,18 +21,23 @@ inline constexpr int kAlignmentCellPx = 128;
 // crop is, a quarter- or half-resolution frame cannot resolve a few per cent of scale, and anchoring
 // the cells to that prior pulled the recovered scale toward 1 (a true 1.038 came back as 1.027). What
 // stands between a wrong lobe and the document is the surround test in `ai/compose`, not this.
-// Nine places, one centred in each of three slices per axis, with one at the centre of the frame: a
-// scale is a slope and two cells make a slope that nothing can contradict, and a lattice that straddles
-// the centre instead of sampling it has to extrapolate the translation from the ends of the fit. An odd
-// count is what puts a cell at the centre. Sampling places rather than tiling is also what keeps a
-// 6000-px crop as cheap as a 600-px one, whatever the crop.
-inline constexpr int kAlignmentSamplesPerAxis = 3;
-// Below this a cell holds too little structure to place. A frame that cannot fit `kAlignmentSamplesPerAxis`
-// of them down an axis is refused rather than fitted on noise, so the smallest crop this measures is
-// three of these.
+// Where the search for usable places looks: the plane is divided into this many buckets per axis and
+// the best-placed candidate in each is measured. A fixed small grid centred on slices wastes most of
+// its places inside the edit, where nothing is locked - on a real photograph a 3x3 grid had 3 of its 9
+// places in the redrawn region and left 6, all crowded to one side, which is both a short lever arm for
+// a scale and the reason it refused. Buckets put a place in every part of the surround that has one, and
+// cap the cost at this many peaks however large the surround is.
+inline constexpr int kAlignmentBucketsPerAxis = 6;
+// A cell this size holds too little structure to place, and a frame that cannot fit three of them down
+// an axis is refused rather than fitted on noise.
 inline constexpr int kAlignmentMinCellPx = 48;
 // The smallest frame this measures at all: one that fits the lattice.
-inline constexpr int kAlignmentMinFramePx = kAlignmentSamplesPerAxis * kAlignmentMinCellPx;
+inline constexpr int kAlignmentMinFramePx = 3 * kAlignmentMinCellPx;
+// A cell's size on a given frame: `kAlignmentCellPx` whenever the frame is wide enough to tile three
+// across, smaller only so that a small crop gets tiles at all. Cells stay as large as they can: a cell
+// half the size resolves the same scale in half the shift, and on a 640x480 frame that cost 0.009 of
+// scale, which is most of the drift being looked for.
+inline constexpr int kAlignmentCellDivisor = 3;
 // How far a cell's local shift is searched beyond what the scale bound already predicts.
 inline constexpr int kAlignmentTranslationSpanPx = 8;
 // The largest per-axis scale error a cell is searched for. The drift measured on the dev box reached
@@ -61,9 +67,18 @@ struct AlignmentMeasurement {
     bool measured = false;
     // Why not, naming the counts that decided it. Empty when measured.
     std::string refusal;
+    // The map fitted through every kept cell, and the same fit after the cells refusing it were
+    // dropped. They differ whenever the frame carries local misregistration inside a global drift, and
+    // which of them describes the surround is a question for the surround, not for the cells.
     Alignment alignment{};
-    // The worst distance between a cell's own shift and the one the fitted map predicts for it.
+    Alignment robust{};
+    // The worst distance between a kept cell's own shift and the one the fitted map predicts for it.
+    // A diagnostic and a last-resort floor (see `kAlignmentTranslationSpanPx`), not the gate: whether a
+    // map is worth landing is decided by what it does to the surround.
     double scatter_px = 0.0;
+    // Places kept for the fit, out of the places the document offered - those holding enough of the
+    // locked surround and enough structure to be placed in. Places the document offers nothing at are
+    // not counted as tried: they are not evidence about the answer.
     int cells_used = 0;
     int cells_total = 0;
     // What the measurement was taken at: 1.0 when the analysis plane is the frame itself.
@@ -96,7 +111,7 @@ struct Landing {
 // Tries the measured map, each axis on its own, and doing nothing, and keeps whichever leaves the
 // locked surround nearest the document. Ties go to doing nothing.
 Landing best_landing(const Image& context, const Image& answer, const Mask& locked,
-                     const Alignment& measured);
+                     std::span<const Alignment> proposals);
 
 // Mean disagreement between two images over the locked pixels, in luma levels, as a yardstick for
 // whether a map is worth applying: it is computed once before and once after, and both sides of that

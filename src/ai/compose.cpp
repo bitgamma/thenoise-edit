@@ -189,12 +189,20 @@ ComposeReport compose_impl(Image& target, Mask* layer_mask, const Image& referen
     if (!fit.measured) {
         report.alignment_note = "not measured: " + fit.refusal;
     } else {
-        const Landing landing = best_landing(context, patch, locked, fit.alignment);
+        // Both fits the cells support, and the surround picks between them: the trimmed one where the
+        // cells that refused the first were local warp, the whole one where they were leverage.
+        const Alignment proposals[] = {fit.alignment, fit.robust};
+        const Landing landing = best_landing(context, patch, locked, proposals);
         report.surround_disagreement_landed_px = landing.disagreement;
-        if (fit.scatter_px > kAlignmentMaxScatterPx) {
+        // Cells that scatter by more than the whole window they were searched in are not describing one
+        // map at all. Anything narrower is not a refusal: whether a map is worth landing is what the
+        // locked surround below answers, and a scatter threshold cannot answer it - a real photograph
+        // with local misregistration inside a global drift carries both at once.
+        if (fit.scatter_px > kAlignmentTranslationSpanPx) {
             report.alignment_note =
                 "measured and refused: the cells disagree with a single map by " + px(fit.scatter_px) +
-                " px, so this is not one scale and one shift";
+                " px, further apart than the " + std::to_string(kAlignmentTranslationSpanPx) +
+                " px window they were searched in, so no map describes them";
         } else if (report.surround_disagreement_px - landing.disagreement <
                    std::max(kAlignmentMinSurroundPx,
                             report.surround_disagreement_px * kAlignmentMinSurroundGain)) {

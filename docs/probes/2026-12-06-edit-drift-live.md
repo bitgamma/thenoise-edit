@@ -150,12 +150,15 @@ the crop affords it and smaller below, and a frame that cannot fit three cells d
 by name. Both axes are needed on each axis because a slope measured over two positions is a slope that
 nothing can contradict.
 
-The gates: cells must agree with one map to `kAlignmentMaxScatterPx` = 2.0 px, and landing must take the
-locked surround's disagreement down by both `kAlignmentMinSurroundGain` = 10% and
+The gates as they then stood: cells had to agree with one map to `kAlignmentMaxScatterPx` = 2.0 px, and
+landing had to take the locked surround's disagreement down by both `kAlignmentMinSurroundGain` = 10% and
 `kAlignmentMinSurroundPx` = 0.5 levels. On the four cases above: c0 (13.8 → 10.6) and c1 (17.5 → 13.0)
 land; c2 is refused for scatter (3.8 px) and c3 for scatter (2.5 px) — the same instability the quadrant
 numbers showed for the small crop. The absolute floor is there because 10% of a surround that already
 agrees is nothing, and a correct answer would otherwise be resampled to fix a drift that is not present.
+Two of four refused for scatter looked like the estimator being careful. On a real photograph it was the
+gate that was wrong, not the data: it refused a map the surround comparison scores as a clear win, and it
+is gone — see [2026-12-06-real-photo-landing.md](2026-12-06-real-photo-landing.md).
 
 **Which axes land is decided separately** (`best_landing`): the measured map, the x axis alone, the y
 axis alone, and doing nothing are all scored by the same surround disagreement and the best is kept,

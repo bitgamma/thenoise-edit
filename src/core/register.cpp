@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <span>
 #include <vector>
 #include <string>
 
@@ -120,9 +121,6 @@ Frame frame_of(const Image& image, const Mask& locked) {
     return f;
 }
 
-// The sums a weighted correlation needs at every shift t, over a padded cell: sum w·answer(p-t),
-// sum w·answer(p-t)² and sum w·context·answer(p-t). Both variances travel with the shift, or a cell
-// would look like a match wherever the answer happens to be bright.
 // The sums a weighted correlation needs at every shift t, over a padded cell: sum w·answer(p-t),
 // sum w·answer(p-t)² and sum w·context·answer(p-t). Both variances travel with the shift, or a cell
 // would look like a match wherever the answer happens to be bright.
@@ -330,13 +328,22 @@ struct Line {
     double rms = 0.0;
 };
 
-// A weighted straight line, with the points that refuse it dropped once: one cell sitting on a
-// texture the answer genuinely redrew must not drag the estimate of the whole frame.
-Line fit_line(const std::vector<double>& u, const std::vector<double>& v,
+// A weighted straight line, and its second self: the same fit after the cells more than twice the
+// median residual from it have been dropped, three times over, which reaches a fixed set on every frame
+// measured here. One cell sitting on texture the answer genuinely redrew must not drag the estimate of
+// the whole frame; how far the two fits can diverge on a photograph, and which one the surround prefers,
+// is `docs/probes/2026-12-06-real-photo-landing.md`.
+struct Fit {
+    Line all{};
+    Line trimmed{};
+};
+
+Fit fit_lines(const std::vector<double>& u, const std::vector<double>& v,
               const std::vector<double>& weight) {
     const std::size_t n = u.size();
+    Fit fit;
     if (n < 2) {
-        return {};
+        return fit;
     }
     auto solve = [&](const std::vector<double>& keep) {
         double sw = 0.0;
@@ -361,52 +368,136 @@ Line fit_line(const std::vector<double>& u, const std::vector<double>& v,
         line.intercept = (sv - line.slope * su) / sw;
         return line;
     };
+    auto residuals = [&](const Line& line) {
+        double weighted = 0.0;
+        double total = 0.0;
+        for (std::size_t i = 0; i < n; ++i) {
+            const double d = v[i] - (line.intercept + line.slope * u[i]);
+            weighted += weight[i] * d * d;
+            total += weight[i];
+        }
+        return total > 0.0 ? std::sqrt(weighted / total) : 0.0;
+    };
 
     std::vector<double> keep(n, 1.0);
-    Line line = solve(keep);
+    fit.all = solve(keep);
+    fit.trimmed = fit.all;
     std::vector<double> absolute(n);
-    for (std::size_t i = 0; i < n; ++i) {
-        absolute[i] = std::abs(v[i] - (line.intercept + line.slope * u[i]));
-    }
-    std::vector<double> sorted = absolute;
-    std::nth_element(sorted.begin(), sorted.begin() + static_cast<std::ptrdiff_t>(n / 2),
-                     sorted.end());
-    const double spread = std::max(sorted[n / 2], 0.2);
-    std::size_t kept = 0;
-    for (std::size_t i = 0; i < n; ++i) {
-        keep[i] = absolute[i] <= 3.0 * spread ? 1.0 : 0.0;
-        kept += keep[i] != 0.0 ? 1u : 0u;
-    }
-    if (kept >= 3) {
-        line = solve(keep);
-    }
-    double weighted = 0.0;
-    double total = 0.0;
-    for (std::size_t i = 0; i < n; ++i) {
-        if (keep[i] == 0.0) {
-            continue;
+    for (std::size_t pass = 0; pass < 3; ++pass) {
+        for (std::size_t i = 0; i < n; ++i) {
+            absolute[i] = std::abs(v[i] - (fit.trimmed.intercept + fit.trimmed.slope * u[i]));
         }
-        const double d = v[i] - (line.intercept + line.slope * u[i]);
-        weighted += weight[i] * d * d;
-        total += weight[i];
+        std::vector<double> sorted = absolute;
+        std::nth_element(sorted.begin(), sorted.begin() + static_cast<std::ptrdiff_t>(n / 2),
+                         sorted.end());
+        const double median = std::max(sorted[n / 2], 0.2);
+        std::size_t left = 0;
+        for (std::size_t i = 0; i < n; ++i) {
+            keep[i] = absolute[i] <= 2.0 * median ? 1.0 : 0.0;
+            left += keep[i] != 0.0 ? 1u : 0u;
+        }
+        if (left < 3) {
+            break;
+        }
+        fit.trimmed = solve(keep);
     }
-    line.rms = total > 0.0 ? std::sqrt(weighted / total) : 0.0;
-    return line;
+    fit.all.rms = residuals(fit.all);
+    fit.trimmed.rms = residuals(fit.trimmed);
+    return fit;
 }
 
-// Cells across one axis: `count` slices, each with one cell centred in it. A cell is `kAlignmentCellPx`
-// where the frame affords it and smaller below that, because the spread of the sample positions is what
-// a slope is measured over - cells of a fixed 128 on a small crop crowd together, and a scale estimated
-// over a short lever arm is noise. Capping the size is also what bounds the cost.
-std::vector<int> sample_starts(int len, int& cell, int count, int max_cell) {
-    cell = std::min(max_cell, len / count);
+// How far a cell's shift can be, given where it sits: the further from the centre, the more of the
+// search is scale rather than translation. It is also how far a cell must stand clear of the frame's
+// edge, because content beyond that edge is not in the answer at all and a peak there measures the
+// resampler's edge handling instead of the picture.
+int search_span(double u_x, double u_y) {
+    return kAlignmentTranslationSpanPx +
+           static_cast<int>(std::ceil(kAlignmentMaxScaleError * std::hypot(u_x, u_y)));
+}
+
+// Where cells may sit along one axis, `inset` clear of the frame at both ends and stepped between. The
+// extremes are a scale's lever arm, so anchoring the lattice at the inset rather than at the frame corner
+// keeps them: starting at the corner cost a fifth of the measured scale on a 640x480 frame.
+std::vector<int> lattice_starts(int len, int cell, int inset) {
     std::vector<int> starts;
-    for (int i = 0; i < count; ++i) {
-        const int centre = static_cast<int>(std::lround(
-            static_cast<double>(len) * (static_cast<double>(i) + 0.5) / static_cast<double>(count)));
-        starts.push_back(std::clamp(centre - cell / 2, 0, len - cell));
+    const int last = len - inset - cell;
+    if (last < inset) {
+        return starts;
     }
+    for (int s = inset; s < last; s += cell) {
+        starts.push_back(s);
+    }
+    starts.push_back(last);
     return starts;
+}
+
+// A lattice place, judged on what the document offers there before any peak is searched: how much of it
+// is locked, and how much luma range the document holds for the answer to be recognised against.
+struct Place {
+    int x0 = 0;
+    int y0 = 0;
+    double cx = 0.0;
+    double cy = 0.0;
+    double quality = 0.0;
+};
+
+std::vector<Place> candidate_places(const Frame& context, const std::vector<float>& taper, int cell_w,
+                                   int cell_h, int inset) {
+    std::vector<Place> all;
+    const std::vector<int> starts_y = lattice_starts(context.h, cell_h, inset);
+    for (int y0 : starts_y) {
+        for (int x0 : lattice_starts(context.w, cell_w, inset)) {
+            double mass = 0.0;
+            double taper_mass = 0.0;
+            double signal = 0.0;
+            double energy = 0.0;
+            for (int y = 0; y < cell_h; ++y) {
+                for (int x = 0; x < cell_w; ++x) {
+                    const double t = taper[at(x, y, cell_w)];
+                    const std::size_t i = at(x0 + x, y0 + y, context.w);
+                    const double w = context.weight[i] * t;
+                    const double s = context.luma[i];
+                    mass += w;
+                    taper_mass += t;
+                    signal += w * s;
+                    energy += w * s * s;
+                }
+            }
+            if (taper_mass <= 0.0 || mass < kAlignmentMinCellMass * taper_mass) {
+                continue;
+            }
+            const double variance = energy - signal * signal / mass;
+            if (variance <= kAlignmentMinCellContrast * kAlignmentMinCellContrast) {
+                continue;
+            }
+            all.push_back(Place{x0, y0, x0 + cell_w / 2.0, y0 + cell_h / 2.0,
+                                mass * std::sqrt(variance)});
+        }
+    }
+    return all;
+}
+
+// The best candidate in each bucket of the plane, so the votes come from all of the surround and not
+// from whichever part of it happens to be busiest. A fit needs places at different distances from the
+// centre; a cluster of them says nothing about a scale.
+std::vector<Place> spread_across(const std::vector<Place>& all, int w, int h) {
+    const int side = kAlignmentBucketsPerAxis;
+    std::vector<Place> best(static_cast<std::size_t>(side) * static_cast<std::size_t>(side), Place{});
+    for (const Place& p : all) {
+        const int bx = std::clamp(static_cast<int>(p.cx * side / w), 0, side - 1);
+        const int by = std::clamp(static_cast<int>(p.cy * side / h), 0, side - 1);
+        Place& slot = best[at(bx, by, side)];
+        if (p.quality > slot.quality) {
+            slot = p;
+        }
+    }
+    std::vector<Place> chosen;
+    for (const Place& p : best) {
+        if (p.quality > 0.0) {
+            chosen.push_back(p);
+        }
+    }
+    return chosen;
 }
 
 // One raised cosine across the cell. A hard edge where two cells meet is a feature no shift can
@@ -480,58 +571,32 @@ AlignmentMeasurement measure_alignment(const Image& context, const Image& answer
     };
     std::vector<Vote> placed;
 
-    // `max_cell` is what separates the two passes: the coarse one takes whole slices of the frame and
-    // the fine one takes cells of `kAlignmentCellPx`.
-    const auto collect = [&](void) -> int {
-        const Frame& context_pass = context_frame;
-        const Frame& answer_pass = answer_frame;
-        int cell_w = 0;
-        int cell_h = 0;
-        const std::vector<int> starts_x =
-            sample_starts(context_pass.w, cell_w, kAlignmentSamplesPerAxis, kAlignmentCellPx);
-        const std::vector<int> starts_y =
-            sample_starts(context_pass.h, cell_h, kAlignmentSamplesPerAxis, kAlignmentCellPx);
-        const double pass_centre_x = (context_pass.w - 1) / 2.0;
-        const double pass_centre_y = (context_pass.h - 1) / 2.0;
-        for (int y0 : starts_y) {
-            for (int x0 : starts_x) {
-                const std::vector<float> taper = taper_of(cell_w, cell_h);
-                double mass = 0.0;
-                double taper_mass = 0.0;
-                for (int y = 0; y < cell_h; ++y) {
-                    for (int x = 0; x < cell_w; ++x) {
-                        const double t = taper[at(x, y, cell_w)];
-                        mass += context_pass.weight[at(x0 + x, y0 + y, context_pass.w)] * t;
-                        taper_mass += t;
-                    }
-                }
-                if (taper_mass <= 0.0 || mass < kAlignmentMinCellMass * taper_mass) {
-                    continue;
-                }
-                const double u_x = x0 + cell_w / 2.0 - pass_centre_x;
-                const double u_y = y0 + cell_h / 2.0 - pass_centre_y;
-                const int span =
-                    kAlignmentTranslationSpanPx + static_cast<int>(std::ceil(
-                        kAlignmentMaxScaleError * std::hypot(u_x, u_y)));
-                const CellPeak peak =
-                    cell_peak(context_pass, answer_pass, taper, x0, y0, cell_w, cell_h, span);
-                if (peak.score < kAlignmentMinCellScore) {
-                    continue;
-                }
-                placed.push_back(Vote{u_x, u_y, peak.dx, peak.dy, mass * peak.score});
-            }
+    const int cell = std::clamp(std::min(context_frame.w, context_frame.h) / kAlignmentCellDivisor,
+                                kAlignmentMinCellPx, kAlignmentCellPx);
+    const std::vector<float> taper = taper_of(cell, cell);
+    const int inset = search_span(context_frame.w / 2.0, context_frame.h / 2.0);
+    const std::vector<Place> candidates = candidate_places(context_frame, taper, cell, cell, inset);
+    result.cells_total = static_cast<int>(candidates.size());
+    const double centre_x = (context_frame.w - 1) / 2.0;
+    const double centre_y = (context_frame.h - 1) / 2.0;
+    for (const Place& place : spread_across(candidates, context_frame.w, context_frame.h)) {
+        const double u_x = place.cx - centre_x;
+        const double u_y = place.cy - centre_y;
+        const int span = search_span(u_x, u_y);
+        const CellPeak peak =
+            cell_peak(context_frame, answer_frame, taper, place.x0, place.y0, cell, cell, span);
+        if (peak.score < kAlignmentMinCellScore) {
+            continue;
         }
-        return static_cast<int>(starts_x.size() * starts_y.size());
-    };
-
-    result.cells_total = collect();
+        placed.push_back(Vote{u_x, u_y, peak.dx, peak.dy, place.quality * peak.score});
+    }
 
     result.cells_used = static_cast<int>(placed.size());
     if (placed.size() < 3) {
         result.refusal = "only " + std::to_string(result.cells_used) + " of " +
                          std::to_string(result.cells_total) +
-                         " places were locked enough and recognisable enough in the answer to be "
-                         "placed; a fit from fewer would be a guess about the whole frame";
+                         " places the document offered were recognisable in the answer; a fit from "
+                         "fewer would be a guess about the whole frame";
         return result;
     }
 
@@ -547,56 +612,65 @@ AlignmentMeasurement measure_alignment(const Image& context, const Image& answer
         dy.push_back(v.dy);
         weight.push_back(v.weight);
     }
-    const Line fx = fit_line(ux, dx, weight);
-    const Line fy = fit_line(uy, dy, weight);
-    result.alignment = Alignment{1.0 + fx.slope, 1.0 + fy.slope, fx.intercept / plane,
-                                 fy.intercept / plane};
+    const Fit fx = fit_lines(ux, dx, weight);
+    const Fit fy = fit_lines(uy, dy, weight);
+    result.alignment = Alignment{1.0 + fx.all.slope, 1.0 + fy.all.slope, fx.all.intercept / plane,
+                                 fy.all.intercept / plane};
+    result.robust = Alignment{1.0 + fx.trimmed.slope, 1.0 + fy.trimmed.slope,
+                              fx.trimmed.intercept / plane, fy.trimmed.intercept / plane};
 
-    result.scatter_px = std::max(fx.rms, fy.rms) / plane;
+    result.scatter_px = std::max(fx.all.rms, fy.all.rms) / plane;
     result.measured = true;
     return result;
 }
 
 Landing best_landing(const Image& context, const Image& answer, const Mask& locked,
-                     const Alignment& measured) {
+                     std::span<const Alignment> proposals) {
     Landing landing{};
-    if (alignment_is_identity(measured)) {
-        landing.disagreement = alignment_disagreement(context, answer, locked).value_or(0.0);
-        landing.note = "nothing to land: the measured map is the frame as it stands";
-        return landing;
-    }
-    // Scored on the analysis plane: which axes pay is a global question, and answering it at document
-    // size would cost four resamples of the document to decide four numbers.
+    // Scored on the analysis plane: which proposal pays is a global question, and answering it at
+    // document size would cost a resample of the document for each number.
     const AnalysisPlane analysis = analysis_plane(context, answer, locked);
-    const Alignment candidates[] = {
-        Alignment{},
-        Alignment{measured.scale_x, 1.0, measured.shift_x, 0.0},
-        Alignment{1.0, measured.scale_y, 0.0, measured.shift_y},
-        measured,
-    };
-    const char* const labels[] = {"nothing", "the x axis", "the y axis", "both axes"};
-    std::size_t best = 0;
-    double best_score = 0.0;
-    for (std::size_t i = 0; i < sizeof(candidates) / sizeof(candidates[0]); ++i) {
-        const Image landed = resample_lanczos3_affine(analysis.answer, candidates[i]);
-        const double score =
-            alignment_disagreement(analysis.context, landed, analysis.locked).value_or(0.0);
-        if (i == 0) {
-            best_score = score;
+    const Image landed_none = analysis.answer;
+    double best_score =
+        alignment_disagreement(analysis.context, landed_none, analysis.locked).value_or(0.0);
+    const Alignment nothing{};
+    Alignment best = nothing;
+    std::string note = "nothing: the surround agrees no better under any map offered";
+    // Each proposal is offered whole and axis by axis. A map is applied to a document, so an axis that
+    // does not pay for itself is not a free detail: texture that cannot be localised in one direction
+    // leaves that direction's slope determined by noise, and a noise-driven slope can still lower the
+    // disagreement overall by pulling the other axis's residual around.
+    const int axes[] = {1, 2, 3};
+    for (const Alignment& proposal : proposals) {
+        if (alignment_is_identity(proposal)) {
             continue;
         }
-        if (score < best_score) {
-            best_score = score;
-            best = i;
+        for (const int mask : axes) {
+            const Alignment candidate{
+                (mask & 1) != 0 ? proposal.scale_x : 1.0,
+                (mask & 2) != 0 ? proposal.scale_y : 1.0,
+                (mask & 1) != 0 ? proposal.shift_x : 0.0,
+                (mask & 2) != 0 ? proposal.shift_y : 0.0,
+            };
+            if (alignment_is_identity(candidate)) {
+                continue;
+            }
+            const Image landed = resample_lanczos3_affine(analysis.answer, candidate);
+            const double score =
+                alignment_disagreement(analysis.context, landed, analysis.locked).value_or(0.0);
+            if (score < best_score) {
+                best_score = score;
+                best = candidate;
+                note = std::string("landed by ") + (mask == 3 ? "both axes"
+                                            : mask == 1 ? "the x axis"
+                                                        : "the y axis") +
+                       " of the map " + describe(proposal);
+            }
         }
     }
-    landing.alignment = candidates[best];
+    landing.alignment = best;
     landing.disagreement = best_score;
-    landing.note = std::string("landed by ") + labels[best];
-    if (best != 3) {
-        landing.note += "; the full map, " + describe(measured) +
-                        ", left the locked surround further away";
-    }
+    landing.note = note;
     return landing;
 }
 
