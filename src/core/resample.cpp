@@ -39,18 +39,19 @@ struct Axis {
     std::vector<float> weights{};  // out_len * taps, each row summing to 1
 };
 
-Axis build_axis(int in_len, int out_len) {
+// Where an output pixel looks in the source: `centre(out) = out * slope + offset`. A plain resample
+// and an aligned one differ only by this, so they share the filter rather than carrying two.
+Axis build_axis_mapped(int in_len, int out_len, double slope, double offset) {
     Axis axis;
-    const double scale = static_cast<double>(in_len) / static_cast<double>(out_len);
     // Widening the support when reducing is the whole difference between a resample and an alias:
     // a source sampled more coarsely than its own detail has to be averaged over the whole span.
-    const double stretch = std::max(1.0, scale);
+    const double stretch = std::max(1.0, std::abs(slope));
     const double width = kLanczosRadius * stretch;
     axis.taps = std::min(in_len, static_cast<int>(std::ceil(2.0 * width)) + 1);
     axis.from.resize(static_cast<std::size_t>(out_len));
     axis.weights.resize(static_cast<std::size_t>(out_len) * static_cast<std::size_t>(axis.taps));
     for (int out = 0; out < out_len; ++out) {
-        const double centre = (static_cast<double>(out) + 0.5) * scale - 0.5;
+        const double centre = static_cast<double>(out) * slope + offset;
         const int start =
             std::clamp(static_cast<int>(std::ceil(centre - width)), 0, in_len - axis.taps);
         axis.from[static_cast<std::size_t>(out)] = start;
@@ -81,6 +82,18 @@ Axis build_axis(int in_len, int out_len) {
     return axis;
 }
 
+Axis build_axis(int in_len, int out_len) {
+    const double slope = static_cast<double>(in_len) / static_cast<double>(out_len);
+    return build_axis_mapped(in_len, out_len, slope, 0.5 * slope - 0.5);
+}
+
+// Sampling position `in((o - c - shift) / scale + c)`, so the frame centre stays put under a scale.
+Axis build_axis_affine(int len, double scale, double shift) {
+    const double centre = (len - 1) / 2.0;
+    return build_axis_mapped(len, len, 1.0 / scale,
+                             centre - (centre + shift) / scale);
+}
+
 // Premultiplied samples, row-major, one float per channel: the filter is linear and has to be, so
 // the values it mixes have to be the ones that add up. Float rather than double because the plane is
 // crop-sized and 32 bytes a pixel is a different order of allocation than 16.
@@ -108,14 +121,11 @@ std::uint8_t byte_from_unit(double value) {
     return static_cast<std::uint8_t>(std::clamp(std::lround(value), 0L, 255L));
 }
 
-}  // namespace
-
-Image resample_lanczos3(const Image& src, Extent size) {
-    if (src.empty() || size.w <= 0 || size.h <= 0) {
-        return Image{};
-    }
-    const Axis horizontal = build_axis(src.size().w, size.w);
-    const Axis vertical = build_axis(src.size().h, size.h);
+// Two separable passes over premultiplied samples; the axes say the output size, so the plain and
+// the aligned entry point below are the same filter.
+Image filter_axes(const Image& src, const Axis& horizontal, const Axis& vertical) {
+    const Extent size{static_cast<int>(horizontal.from.size()),
+                      static_cast<int>(vertical.from.size())};
     const std::size_t taps_x = static_cast<std::size_t>(horizontal.taps);
 
     // Across first: the intermediate is source-tall and destination-wide, and the pass down writes
@@ -178,6 +188,23 @@ Image resample_lanczos3(const Image& src, Extent size) {
         }
     }
     return out;
+}
+
+}  // namespace
+
+Image resample_lanczos3(const Image& src, Extent size) {
+    if (src.empty() || size.w <= 0 || size.h <= 0) {
+        return Image{};
+    }
+    return filter_axes(src, build_axis(src.size().w, size.w), build_axis(src.size().h, size.h));
+}
+
+Image resample_lanczos3_affine(const Image& src, const Alignment& alignment) {
+    if (src.empty()) {
+        return Image{};
+    }
+    return filter_axes(src, build_axis_affine(src.size().w, alignment.scale_x, alignment.shift_x),
+                       build_axis_affine(src.size().h, alignment.scale_y, alignment.shift_y));
 }
 
 Mask resample_coverage_lanczos3(const Mask& src, Extent size) {

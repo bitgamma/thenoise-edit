@@ -12,6 +12,8 @@
 #include "ai/region.h"
 #include "core/mask.h"
 #include "core/maskops.h"
+#include "core/register.h"
+#include "core/resample.h"
 
 #include <algorithm>
 #include <array>
@@ -948,11 +950,159 @@ void test_the_spread_correction_stops_short_of_a_palette_change() {
 }
 
 
+// `compare` and `changed_outside` walk the 320x240 fixture; these two walk any canvas, for the
+// fixtures below that are a different size.
+std::size_t uncovered_changes(const Image& before, const Image& after, const Mask& coverage) {
+    std::size_t leaks = 0;
+    for (int y = 0; y < coverage.size().h; ++y) {
+        for (int x = 0; x < coverage.size().w; ++x) {
+            if (coverage.coverage(x, y) == 0 && !same(before, after, x, y)) {
+                ++leaks;
+            }
+        }
+    }
+    return leaks;
+}
+
+std::size_t pixels_outside(const Image& before, const Image& after, Rect crop) {
+    std::size_t written = 0;
+    const Extent size = before.size();
+    for (int y = 0; y < size.h; ++y) {
+        for (int x = 0; x < size.w; ++x) {
+            if (!crop.contains(x, y) && !same(before, after, x, y)) {
+                ++written;
+            }
+        }
+    }
+    return written;
+}
+
+// The same document with a selection that has context all around it, which is the geometry the drift
+// is measured on: a scale is a slope, and a slope wants evidence on both sides of the centre. The
+// edge-touching `Fixture` above stays the one pixel-lock is tested with.
+// Structure with detail in both axes and no sub-pixel period: a pattern that alternates every other
+// pixel makes a correlation peak prefer the neighbouring lobe, and it does that consistently enough to
+// fit its own wrong line. `source_layer` above is exactly such a pattern, which is fine for pixel-lock
+// and wrong for a fit.
+Image structured(Extent size) {
+    Image image = Image::filled(size, 0, 0, 0, 255);
+    for (int y = 0; y < size.h; ++y) {
+        for (int x = 0; x < size.w; ++x) {
+            const bool block = ((x / 37) + (y / 29)) & 1;
+            const int diagonal = std::abs(x * 3 - y * 4) % 96 < 5 ? 235 : 0;
+            const double sweep = 118.0 + 88.0 * std::sin(x * (0.021 + y * 0.0002)) *
+                                                 std::cos(y * 0.028);
+            const int tone = block ? static_cast<int>(sweep) : 255 - static_cast<int>(sweep);
+            std::uint8_t* p = image.at(x, y);
+            p[0] = static_cast<std::uint8_t>(tone);
+            p[1] = static_cast<std::uint8_t>((tone + diagonal) / 2);
+            p[2] = static_cast<std::uint8_t>(block ? 255 - diagonal : diagonal);
+            p[3] = 255;
+        }
+    }
+    return image;
+}
+
+struct Surrounding {
+    static constexpr Extent kSize{640, 480};
+    Image source = structured(kSize);
+    Mask coverage = [] {
+        Mask mask(kSize);
+        mask.op(Rect{240, 180, 160, 120}, MaskOp::replace);
+        return mask;
+    }();
+    RegionPlan plan = plan_region(kSize, coverage, kPolicy).value();
+};
+
+// What the model was asked to change, in the answer's own pixels, so a fit has something to ignore.
+void overwrite(Image& answer, const Surrounding& f) {
+    const Rect selection = f.coverage.bounds();
+    const Rect changed{selection.x - f.plan.crop.x + 4, selection.y - f.plan.crop.y + 4, 36, 36};
+    for (int y = changed.y; y < changed.bottom(); ++y) {
+        for (int x = changed.x; x < changed.right(); ++x) {
+            std::uint8_t* p = answer.at(x, y);
+            p[0] = 255 - p[0];
+            p[1] = 255 - p[1];
+            p[2] = 0;
+        }
+    }
+}
+
+// An engine re-renders the pixels it was told to keep, at its own scale, and the seam that leaves is
+// what reads as "the edit does not line up with the document". Landing has to measure that map and
+// undo it - exactly it, because landing by a map that is wrong moves the surround further than not
+// moving it at all.
+void test_a_drifted_answer_is_landed_back_on_the_surround() {
+    const Surrounding f;
+    const Alignment drift{1.04, 1.04, 4.0, -3.0};
+    Image answer = resample_lanczos3_affine(
+        resample_lanczos3(f.source.region(f.plan.crop), f.plan.requested), drift);
+    overwrite(answer, f);
+
+    Image target = f.source;
+    const CompositePolicy policy{3, false, 5};
+    const ComposeReport report =
+        compose_result(target, f.source, answer, f.plan, f.coverage, policy);
+
+    CHECK(report.composed);
+    CHECK(report.alignment_applied);
+    // The note says which axes were landed by: a map can be narrowed to one axis and still be right.
+    CHECK(report.alignment_note.rfind("measured", 0) == 0);
+    CHECK(report.alignment_note.find("both axes") != std::string::npos);
+    // This fixture's crop and requested sizes are equal, so one pixel of measured shift is one pixel
+    // of document shift; the inverse of a scale about the centre is (1/s, -d/s).
+    CHECK_NEAR(report.alignment.scale_x, 1.0 / drift.scale_x, 0.006);
+    CHECK_NEAR(report.alignment.scale_y, 1.0 / drift.scale_y, 0.006);
+    CHECK_NEAR(report.alignment.shift_x, -drift.shift_x / drift.scale_x, 0.8);
+    CHECK_NEAR(report.alignment.shift_y, -drift.shift_y / drift.scale_y, 0.8);
+    CHECK(report.surround_disagreement_landed_px * 2.0 < report.surround_disagreement_px);
+    CHECK(report.alignment_cells_used >= 3);
+
+    // Landing through a resample is new write area, not new reach: pixel-lock still holds everywhere
+    // the feathered coverage did not claim, over the whole image.
+    CHECK_EQ(uncovered_changes(f.source, target, report.coverage), std::size_t(0));
+    CHECK_EQ(pixels_outside(f.source, target, f.plan.crop), std::size_t(0));
+}
+
+// An answer with nothing in common with the document must not be landed by a map that was invented
+// rather than measured.
+void test_an_unrelated_answer_is_not_landed_by_an_invented_map() {
+    const Surrounding f;
+    Image target = f.source;
+    const ComposeReport report = compose_result(target, f.source, answer_pattern(f.plan.requested),
+                                                f.plan, f.coverage, kCompositePolicy);
+    CHECK(report.composed);
+    CHECK(!report.alignment_applied);
+    CHECK(!report.alignment_note.empty());
+    CHECK_EQ(uncovered_changes(f.source, target, report.coverage), std::size_t(0));
+}
+
+// Nothing drifted, so nothing moves. A landing always resamples, and resampling the surround of a
+// correct answer to "correct" a drift that is not there is the bug this guards.
+void test_an_answer_that_already_agrees_is_left_alone() {
+    const Surrounding f;
+    Image answer = resample_lanczos3(f.source.region(f.plan.crop), f.plan.requested);
+    overwrite(answer, f);
+
+    Image target = f.source;
+    const CompositePolicy policy{3, false, 5};
+    const ComposeReport report =
+        compose_result(target, f.source, answer, f.plan, f.coverage, policy);
+
+    CHECK(report.composed);
+    CHECK(report.surround_disagreement_px < 1.0);
+    CHECK(!report.alignment_applied);
+    CHECK(report.alignment_note.find("refused") != std::string::npos);
+}
+
 }  // namespace
 
 int main() {
     test_the_fixture_describes_the_case();
     test_every_byte_outside_the_feather_is_the_byte_that_was_there();
+    test_a_drifted_answer_is_landed_back_on_the_surround();
+    test_an_unrelated_answer_is_not_landed_by_an_invented_map();
+    test_an_answer_that_already_agrees_is_left_alone();
     test_the_drift_is_measured_against_the_document_not_the_empty_destination();
     test_the_two_ends_of_the_coverage_scale_are_exact();
     test_the_lock_band_holds_the_original_at_the_crop_edge();

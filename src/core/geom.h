@@ -37,6 +37,10 @@ struct Rect {
     }
 };
 
+// "1024x768" and "(12,8) 64x64", because every refusal that names a size names it this way.
+std::string describe(Extent size);
+std::string describe(Rect rect);
+
 inline std::size_t area(Rect rect) {
     return rect.empty() ? 0u : static_cast<std::size_t>(rect.w) * static_cast<std::size_t>(rect.h);
 }
@@ -47,6 +51,22 @@ struct AspectRatio {
     int w = 1;
     int h = 1;
 };
+
+// Per-axis scale about the frame centre, then a shift. The map that takes a point in the destination
+// to the source it samples: `in((o - c - shift) / scale + c)`, `c` being the centre of that axis.
+struct Alignment {
+    double scale_x = 1.0;
+    double scale_y = 1.0;
+    double shift_x = 0.0;
+    double shift_y = 0.0;
+};
+
+// The map as it reads in a log or a refusal: scales first, then the shift in frame pixels.
+std::string describe(const Alignment& alignment);
+
+inline bool alignment_is_identity(const Alignment& a) {
+    return a.scale_x == 1.0 && a.scale_y == 1.0 && a.shift_x == 0.0 && a.shift_y == 0.0;
+}
 
 // The only way text becomes a ratio. "16x9", "4:3 " and "0:1" are refused rather than repaired, so a
 // preset cannot silently become a ratio nobody chose.

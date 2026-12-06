@@ -3047,6 +3047,18 @@ void test_an_answer_lands_on_the_document_and_undoes_completely() {
     CHECK(preview["composite"]["composed"].get<bool>());
     CHECK(!preview["applied"].get<bool>());
     CHECK(!preview["composite"]["answered_as_requested"].get<bool>());
+    // The drift measurement is on the wire with the composite, and a flat answer on a flat frame has
+    // nothing to register: it reports the attempt and the reason rather than a map.
+    const json& alignment = preview["composite"]["alignment"];
+    CHECK(alignment.is_object());
+    CHECK(!alignment["applied"].get<bool>());
+    CHECK(!alignment["note"].get<std::string>().empty());
+    // The fixture's document is 64x48, under the smallest frame the lattice fits in, so this is the
+    // refusal path: the attempt and its reason are reported, and no map is claimed.
+    CHECK(alignment["note"].get<std::string>().find("under the") != std::string::npos);
+    CHECK_EQ(alignment["cells_total"].get<int>(), 0);
+    CHECK(alignment["surround_disagreement_px"].is_number());
+    CHECK(alignment["surround_disagreement_landed_px"].is_number());
     const std::size_t changed = preview["composite"]["pixels_changed"].get<std::size_t>();
     CHECK(changed > 0);
     CHECK(preview["composite"]["coverage_pixels"].get<std::size_t>() >= 20u * 14u);

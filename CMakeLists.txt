@@ -173,6 +173,7 @@ add_library(noise_core STATIC
     src/core/history.cpp
     src/core/image.cpp
     src/core/layer.cpp
+    src/core/register.cpp
     src/core/mask.cpp
     src/core/maskops.cpp
     src/core/resample.cpp

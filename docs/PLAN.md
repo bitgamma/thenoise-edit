@@ -49,6 +49,55 @@ the request timeout already scales by pixels x steps over a 600 s floor, so the 
 than declaring a dead server. Needs `$THENOISE_URL`/`$THENOISE_API_KEY` for ~1 image (a 3840x2160
 edit) plus a few refused asks to establish the real edge, written to `docs/probes/`.
 
+## 2026-12-06 - The answer drifts by a global scale; the maths exists, the model choice does not
+
+**Reported:** edits come back misaligned with the document.
+
+**Measured** (`docs/probes/2026-12-06-edit-drift-live.md`, 4 images, the resident `edit` model,
+a calibration frame with known geometry, the edited region excluded from every number so only
+re-arranged *locked* context is scored). The drift is not translation (≤ 0.9 px, worth ≤ 0.3 levels
+on its own) and not rotation: it is a **per-axis scale of 0–3%, mostly vertical**, which removes
+with one masked global fit — context residual 11–14 levels → 4, pixels off by >16 levels 32–51% →
+~1%, structure NCC 0.29–0.51 → 0.74–0.83 against a 0.39–0.55 control floor. It is not a constant
+(two seeds on identical geometry gave 1.020 and 1.030; a case whose answered dims equalled the ask
+still needed 1.020 in y), so it cannot be baked into `roles.json` — predicting it is a per-request
+measurement off the context ring, which `compose_impl` already holds as `context`. The fit is
+verified against ground truth before use (±0.002 scale, ±0.5 px) and does not fake wins: on a
+1.5°-rotated target, which a scale+translate model cannot correct, it declines to find one.
+
+**Verdict.** The reconciliation is `core/register`: masked global similarity fit (scale per axis +
+translation), applied between `resample_lanczos3` and the blit, gated — a small crop with a large
+hole gave two mutually inconsistent fits (y 0.976 vs 1.076), so an accepted fit must show a margin
+over identity and say `refused` otherwise. Nothing above 4 DOF: dense flow has the degrees of
+freedom to reconcile a *wrong* answer and it softens the surround it lands on. The ~4-level residue
+that survives is VAE round-trip plus the model's own palette, is not geometric, and is the floor a
+correct landing costs — `colour_match: true` already pays part of it.
+
+**Landed.** `core/register` measures the map - a lattice of correlation cells over the locked surround,
+one robust straight-line fit per axis, four numbers and no rotation - and `ai/compose` lands by it only
+where the map holds: cells agreeing with a single map to `kAlignmentMaxScatterPx`, and the locked
+surround's disagreement falling by both a relative and an absolute amount. Which *axes* land is decided
+separately, by scoring the map, each axis alone, and doing nothing against the same surround, because an
+axis with nothing to localise against yields a slope out of noise that can still improve the total.
+Every number in that decision reaches the wire with the composite (`composite.alignment`), along with a
+note that says what was landed by and what was refused.
+
+Measured on the dev box by injecting known maps into a recorded answer's context: worst error 0.009 of
+scale, and the locked surround's disagreement falling by between a third and seven eighths. Two of the
+four recorded live cases land and two are refused by the scatter gate - including the small crop whose
+quadrants disagreed from the start. The probe (`docs/probes/2026-12-06-edit-drift-live.md`) carries the
+numbers, the two mitigations that were tried and rejected on measurement (low-passing both frames,
+coarse-to-fine), and the limits that remain: locally periodic texture can still win a cell, and a thin
+surround leaves cells whose evidence is one-sided.
+
+**Still open: the per-model knob.** A per-model de-shift belongs in the role table as a row a model can
+carry, and its home in the code is now obvious - one more candidate in `best_landing`, scored by the same
+`alignment_disagreement` as everything else. Nothing else about it is settled: a prior scale of 1.02 in
+y matched the measured fit on the three ordinary live cases and made the unstable one *worse than doing
+nothing* (18.5 against 16.7 levels), so a prior that is not scored against the surround can lose to
+identity. Nothing in the tree restates a per-model number until there is a row that has earned one.
+`H3-Image` is the next model worth measuring, and it is the same experiment repeated, not new code.
+
 ## 2026-12-01 - Guided tutorial
 
 Help > Tutorial (also available from Welcome) presents short, animated, illustrated

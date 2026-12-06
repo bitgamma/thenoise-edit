@@ -177,8 +177,10 @@ comprehensible, and honest about its state.
 
 - Apache-2.0. One `// SPDX-License-Identifier: Apache-2.0` line at the top of every source
   file; nothing else in the header.
-- Build: `cmake -B build && cmake --build build && ctest --test-dir build`. Warnings are
-  errors (`-Wall -Wextra -Werror`); a clean build is part of "done".
+- Build: `cmake --preset debug && cmake --build --preset debug && ctest --preset debug` (Debug into
+  `build/`; `release` and `relwithdebinfo` build into `build-release/`, `build-relwithdebinfo/`).
+  Warnings are errors (`-Wall -Wextra -Werror`); a clean build is part of "done". Quote timings at
+  `-O2` — Debug is `-O0` and says nothing about a cost.
 - Platform code lives only in `src/platform/` behind one header; `src/core/` imports nothing
   but the standard library and stays headless.
 - Portability is by design even where we only build for Linux today: no POSIX-only calls

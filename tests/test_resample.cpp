@@ -265,10 +265,38 @@ void test_coverage_resamples_without_inventing_claims() {
     CHECK(std::abs(shrunk - before) < before * 0.1);
 }
 
+// An alignment that says "nothing" must not touch a byte: the landing path applies what it measured,
+// and most answers need no measurement at all.
+void test_an_identity_alignment_is_a_copy() {
+    const Extent size{37, 23};
+    const Image source = content(size);
+    CHECK_EQ(differing_bytes(source, resample_lanczos3_affine(source, Alignment{})), std::size_t(0));
+}
+
+// out[o] = in((o - c - shift) / scale + c): at scale 1 a whole pixel is exact under Lanczos3, so a
+// shift is testable as a copy rather than as a tolerance. `content` is not symmetric in either axis,
+// so a sign or an axis mixed up shows up as a mismatch everywhere.
+void test_an_alignment_shifts_by_the_shift_it_names() {
+    const Extent size{64, 48};
+    const Image source = content(size);
+    const Image moved = resample_lanczos3_affine(source, Alignment{1.0, 1.0, 1.0, -2.0});
+    int mismatches = 0;
+    for (int y = 3; y < size.h - 3; ++y) {
+        for (int x = 3; x < size.w - 3; ++x) {
+            if (std::memcmp(moved.at(x, y), source.at(x - 1, y + 2), kChannels) != 0) {
+                ++mismatches;
+            }
+        }
+    }
+    CHECK_EQ(mismatches, 0);
+}
+
 }  // namespace
 
 int main() {
     test_a_resample_to_the_size_it_has_is_a_copy();
+    test_an_identity_alignment_is_a_copy();
+    test_an_alignment_shifts_by_the_shift_it_names();
     test_the_output_is_the_size_asked_for();
     test_a_flat_picture_stays_flat();
     test_transparency_does_not_bleed_black_into_an_edge();

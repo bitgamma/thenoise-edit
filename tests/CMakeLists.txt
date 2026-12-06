@@ -31,6 +31,7 @@ add_executable(test_maskops test_maskops.cpp)
 add_executable(test_region test_region.cpp)
 add_executable(test_blur test_blur.cpp)
 add_executable(test_resample test_resample.cpp)
+add_executable(test_register test_register.cpp)
 add_executable(test_compose test_compose.cpp)
 add_executable(test_roles test_roles.cpp)
 add_executable(test_recipes test_recipes.cpp)
@@ -425,7 +426,7 @@ add_test(NAME test_region COMMAND test_region)
 
 # The two pixel operations the compositor is built out of: a softening that must never invent
 # coverage, and a resample that must never bleed black out of a transparent pixel.
-foreach(target test_blur test_resample)
+foreach(target test_blur test_resample test_register)
     target_link_libraries(${target} PRIVATE noise_core noise_dbg)
     target_include_directories(${target} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
     target_compile_options(${target} PRIVATE ${NOISE_TEST_CONVERSION_WARNINGS})

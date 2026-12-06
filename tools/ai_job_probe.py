@@ -250,6 +250,31 @@ def landing_claims(p: Probe, wire: wd.Wire, live: bool, tmp: pathlib.Path, row: 
             f"changed={report.get('pixels_changed')} feather={report.get('feather_px')} "
             f"coverage={report.get('coverage_pixels')}")
 
+    # The drift measurement rides with the composite. What is claimed is only that the decision is
+    # reported and self-consistent: `applied` means a map that is not the frame as it stands was
+    # landed by, and it means the locked surround came closer. Which model drifted by how much is
+    # printed for docs/probes/, never asserted - the box is shared and a model swap is minutes.
+    alignment = report.get("alignment", {})
+    p.check(bool(alignment), f"{verb}: the composite reports its drift decision", str(report)[:120])
+    if alignment:
+        moved = alignment["scale_x"] != 1.0 or alignment["scale_y"] != 1.0 or \
+            alignment["shift_x"] != 0.0 or alignment["shift_y"] != 0.0
+        p.check(not alignment["applied"] or moved,
+                f"{verb}: a landed map is a map, not the frame standing still", str(alignment))
+        p.check(alignment["applied"] and
+                alignment["surround_disagreement_landed_px"] < alignment["surround_disagreement_px"]
+                or not alignment["applied"],
+                f"{verb}: landing by a map takes the locked surround closer",
+                f"{alignment['surround_disagreement_px']} -> "
+                f"{alignment['surround_disagreement_landed_px']}")
+        print(f"   {verb} alignment: applied={alignment['applied']} "
+              f"scale {alignment['scale_x']:.4f}/{alignment['scale_y']:.4f} "
+              f"shift {alignment['shift_x']:.2f}/{alignment['shift_y']:.2f} "
+              f"cells {alignment['cells_used']}/{alignment['cells_total']} "
+              f"scatter {alignment['scatter_px']:.2f}px "
+              f"surround {alignment['surround_disagreement_px']:.2f} -> "
+              f"{alignment['surround_disagreement_landed_px']:.2f} | {alignment['note']}")
+
     after = export(wire, tmp / f"{verb}-after.png")
     changed, outside = counts(scene_before, after, report["coverage_bounds"])
     # The report counts what was **written**, onto a fresh layer; the export shows the flattened result,

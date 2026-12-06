@@ -7,8 +7,8 @@ lands on its own layer with everything outside the marked area byte-identical.
 ## Run it
 
 ```sh
-cmake -B build && cmake --build build && ./build/noise-edit [file.noise | image.png]
-ctest --test-dir build                       # hermetic, opens no sockets
+cmake --preset debug && cmake --build --preset debug && ./build/noise-edit [file.noise | image.png]
+ctest --preset debug                         # hermetic, opens no sockets
 ```
 
 Open **Server settings...** in Welcome or AI Workspace, enter the URL of a running TheNoise

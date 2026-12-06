@@ -196,6 +196,18 @@ json compose_report_json(const ai::ComposeReport& report) {
                 {"result_width", report.result_dims.w},
                 {"result_height", report.result_dims.h},
                 {"answered_as_requested", report.answered_as_requested},
+                {"alignment", json{{"applied", report.alignment_applied},
+                                   {"note", report.alignment_note},
+                                   {"scale_x", report.alignment.scale_x},
+                                   {"scale_y", report.alignment.scale_y},
+                                   {"shift_x", report.alignment.shift_x},
+                                   {"shift_y", report.alignment.shift_y},
+                                   {"scatter_px", report.alignment_scatter_px},
+                                   {"cells_used", report.alignment_cells_used},
+                                   {"cells_total", report.alignment_cells_total},
+                                   {"surround_disagreement_px", report.surround_disagreement_px},
+                                   {"surround_disagreement_landed_px",
+                                    report.surround_disagreement_landed_px}}},
                 {"pixels_changed", report.pixels_changed},
 
                 {"coverage_pixels", report.coverage.covered()},
@@ -308,7 +320,8 @@ CommandResult land_answer(const char* command, AppState& state, const AnswerLand
               std::to_string(report.area.h) + " under a " + std::to_string(report.feather_px) +
               "px feather: " + std::to_string(report.pixels_changed) + " pixels" +
               (landing.apply ? "" : " (preview)") +
-              (report.answered_as_requested ? "" : ", answered at a different size than requested"));
+              (report.answered_as_requested ? "" : ", answered at a different size than requested") +
+              (report.alignment_applied ? ", " + report.alignment_note : ""));
 
     json result{{"applied", landing.apply},
                 {"region", region_plan_json(landing.plan, landing.coverage_source)},

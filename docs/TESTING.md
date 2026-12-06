@@ -18,9 +18,16 @@ The default `ctest` run opens no sockets, even in a shell that exports the crede
 registered **only** with `-DNOISE_LIVE_TESTS=ON`.
 
 ```sh
-cmake -B build && cmake --build build && ctest --test-dir build      # hermetic, ~5 min
-cmake -B build -DNOISE_LIVE_TESTS=ON && ctest --test-dir build -L live
+cmake --preset debug && cmake --build --preset debug && ctest --preset debug   # hermetic, ~7 min
+cmake --preset release && cmake --build --preset release              # what a cost is quoted at
+cmake -B build -DNOISE_LIVE_TESTS=ON && cmake --build build && ctest --test-dir build -L live
 ```
+
+`CMakePresets.json` is the same thing spelled shorter. No preset passes `NOISE_LIVE_TESTS`, so under a
+preset the live tier is not registered at all — the hermetic guarantee holds by construction rather than
+by remembering to exclude a label. `build/` stays Debug and is what `AGENTS.md` builds in;
+`build-release/` and `build-relwithdebinfo/` sit beside it, so a cost measurement never has to be paid
+for by rebuilding.
 
 ## Live tests
 

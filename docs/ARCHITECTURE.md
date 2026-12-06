@@ -161,6 +161,22 @@ src/
                        themselves, never by the coverage. At 1:1 it returns the input byte for byte -
                        the kernel is interpolating and the weights are exact, which is what lets the
                        result compositor resample unconditionally without breaking pixel-lock.
+                       `resample_lanczos3_affine` is the same filter under an `Alignment` (a scale about
+                       the frame centre, then a shift), which is the map a drifted answer is landed by.
+    register.{h,cpp}   measuring that `Alignment`: a global scale moves a cell of the picture by an
+                       amount proportional to its distance from the centre, so the map is recoverable
+                       from the best shift of each of a lattice of tapered cells - weighted normalised
+                       correlation by FFT, then two robust straight-line fits, one per axis. Cells are
+                       sample places rather than a tiling and the work happens on a capped analysis
+                       plane, which is what makes the cost independent of the document. A peak on the
+                       border of a cell's search window is reported as not measured. Rotation is
+                       deliberately not modelled: against a rotated target this declines to find a win
+                       instead of inventing one, and a model with more degrees of freedom than four can
+                       make an answer that is simply wrong appear to fit.
+                       `alignment_disagreement` is the yardstick, and `best_landing` uses it to choose
+                       between the measured map, either axis on its own and doing nothing - a direction
+                       the locked surround gives no evidence about must not move the document just
+                       because a number came out of it.
     heal.{h,cpp}       (planned, M5) Telea / Chan fusion inpainting, local and offline: the half of the
                        `heal` recipe that runs with no server. Today that recipe goes to the server, and
                        without one the command says so rather than inventing pixels.
@@ -333,11 +349,14 @@ src/
                        would go on the wire (a hole inside the coverage, every other pixel uploaded as
                        the document holds it), and `flatten_over_ring` for the colour a transparent edge
                        is dropped on
-    compose.{h,cpp}    the result compositor (see §The AI path): resample onto the crop, colour drift
-                       measured against the document and corrected on the answer, feather, lock band,
-                       blend through `restrict_to` - given the destination it writes and the reference it
-                       matches, which are different images now - and the `ComposeReport` whose effective
-                       coverage is what pixel-lock is asserted against
+    compose.{h,cpp}    the result compositor (see §The AI path): resample onto the crop, land by the
+                       global map `core/register` measures against the locked surround, axis by axis,
+                       where landing beats leaving the answer alone, colour drift measured against the document and
+                       corrected on the answer, feather, lock band, blend through `restrict_to` - given
+                       the destination it writes and the reference it matches, which are different
+                       images now - and the `ComposeReport` whose effective coverage is what pixel-lock
+                       is asserted against, and which now carries the map, its scatter, its cell count
+                       and the surround's disagreement before and after it
     colour_match.{h,cpp} the drift the model put on the context band, paired pixel against pixel with
                        the document, taken back off the whole answer (spread included, clamped) — never a
                        transfer of the surrounding colours onto the new content
@@ -893,6 +912,7 @@ bbox(mask) → grow for context → snap to size policy → crop from a flattene
   → PREP (destroy target identity, preserve scene statistics)
   → Image 1: prepared primary, Image 2…N: explicitly selected references
   → prompt template → POST /v1/images/edits → resample back to the crop rect
+  → land by the global map measured on the locked surround, if one holds
   → out = orig*(1-m) + result*m   with m = feathered mask   [+ colour match, + lock band]
 ```
 

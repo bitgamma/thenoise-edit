@@ -25,6 +25,13 @@ namespace noise {
 // integer offset but its own, so a 1:1 pass through it is a copy.
 Image resample_lanczos3(const Image& src, Extent size);
 
+// The same filter under an `Alignment`: the output keeps the input's size and samples
+// `in((o - c - shift) / scale + c)`, which is the map `core/register` measures an answer against its
+// own context. Identity comes back byte-identical, for the same reason the plain resample does.
+// Bilinear would not do: the surround this lands on is the part the user did not ask to change, and
+// a softer filter is a visible cost on it.
+Image resample_lanczos3_affine(const Image& src, const Alignment& alignment);
+
 // The filter's radius in source pixels at 1:1. A caller cropping a picture out of a bigger plane has to
 // leave this much margin - widened by the reduction factor - or the window runs off the data at the edge
 // of the crop and the border of the result is a lie about what was outside it.

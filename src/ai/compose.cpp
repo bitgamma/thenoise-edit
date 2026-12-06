@@ -3,24 +3,26 @@
 
 #include "ai/colour_match.h"
 #include "core/blur.h"
+#include "core/register.h"
 #include "core/resample.h"
 
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <cstdio>
 #include <cstring>
+#include <string>
 #include <vector>
 
 namespace noise::ai {
 namespace {
 
-std::string describe(Extent size) {
-    return std::to_string(size.w) + "x" + std::to_string(size.h);
-}
-
-std::string describe(Rect rect) {
-    return "(" + std::to_string(rect.x) + "," + std::to_string(rect.y) + ") " +
-           std::to_string(rect.w) + "x" + std::to_string(rect.h);
+// A measurement in a message a person reads: enough digits to compare against a threshold, none to
+// pretend at.
+std::string px(double value) {
+    char text[32];
+    std::snprintf(text, sizeof(text), "%.2f", value);
+    return text;
 }
 
 // A crop edge is locked only where there are pixels outside it that never went into the request.
@@ -169,6 +171,46 @@ ComposeReport compose_impl(Image& target, Mask* layer_mask, const Image& referen
                        policy.lock_band_px);
 
     Image patch = resample_lanczos3(result, Extent{crop.w, crop.h});
+
+    // The engine re-renders the pixels it was told to keep, at its own scale. What that scale is comes
+    // from the ring the answer has to agree with: the feather is its own soft weight, and the region
+    // the model was asked to change carries no weight because it changed there on purpose. Landing by
+    // a map that does not hold is worse than not landing by one, so the map has to beat doing nothing
+    // on the very pixels it was measured on.
+    Mask locked = crop_mask;
+    locked.invert();
+    const AlignmentMeasurement fit = measure_alignment(context, patch, locked);
+    report.alignment_scatter_px = fit.scatter_px;
+    report.alignment_cells_used = fit.cells_used;
+    report.alignment_cells_total = fit.cells_total;
+    report.surround_disagreement_px =
+        alignment_disagreement(context, patch, locked).value_or(0.0);
+    report.surround_disagreement_landed_px = report.surround_disagreement_px;
+    if (!fit.measured) {
+        report.alignment_note = "not measured: " + fit.refusal;
+    } else {
+        const Landing landing = best_landing(context, patch, locked, fit.alignment);
+        report.surround_disagreement_landed_px = landing.disagreement;
+        if (fit.scatter_px > kAlignmentMaxScatterPx) {
+            report.alignment_note =
+                "measured and refused: the cells disagree with a single map by " + px(fit.scatter_px) +
+                " px, so this is not one scale and one shift";
+        } else if (report.surround_disagreement_px - landing.disagreement <
+                   std::max(kAlignmentMinSurroundPx,
+                            report.surround_disagreement_px * kAlignmentMinSurroundGain)) {
+            report.alignment_note = "measured and refused: landing by it takes the surround from " +
+                                    px(report.surround_disagreement_px) + " to " +
+                                    px(landing.disagreement) +
+                                    ", which is not enough to call a map";
+        } else {
+            patch = resample_lanczos3_affine(patch, landing.alignment);
+            report.alignment = landing.alignment;
+            report.alignment_applied = !alignment_is_identity(landing.alignment);
+            report.alignment_note =
+                (report.alignment_applied ? "measured, " : "measured and refused, ") + landing.note;
+        }
+    }
+
     report.colour_corrected = policy.colour_match && colour_match_drift(patch, context, crop_mask);
 
     report.coverage = in_document(crop_mask, target.size(), crop);

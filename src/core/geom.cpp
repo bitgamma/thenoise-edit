@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "core/geom.h"
 
+#include <cstdio>
+
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -169,6 +171,22 @@ std::optional<AspectRatio> aspect_from_name(const std::string& name) {
         return std::nullopt;
     }
     return AspectRatio{w, h};
+}
+
+std::string describe(Extent size) {
+    return std::to_string(size.w) + "x" + std::to_string(size.h);
+}
+
+std::string describe(Rect rect) {
+    return "(" + std::to_string(rect.x) + "," + std::to_string(rect.y) + ") " +
+           std::to_string(rect.w) + "x" + std::to_string(rect.h);
+}
+
+std::string describe(const Alignment& alignment) {
+    char buffer[96];
+    std::snprintf(buffer, sizeof(buffer), "scale %.4f/%.4f shift %.2f/%.2f", alignment.scale_x,
+                  alignment.scale_y, alignment.shift_x, alignment.shift_y);
+    return buffer;
 }
 
 std::string aspect_name(AspectRatio ratio) {
