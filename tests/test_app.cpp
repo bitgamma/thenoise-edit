@@ -3463,79 +3463,71 @@ void test_each_ask_takes_its_own_seed_and_a_pin_holds_one() {
              noise::ai::kMaxSeed);
 }
 
-// The size a region is asked for is its own size, so far as the model can take it. A request shrunk to
-// a budget the model never stated comes back resampled over the crop: the same picture, softer, which a
-// person reads as a Change that did nothing. The ceiling is the model's published `soft_pixel_cap`, and
-// passing it is said out loud rather than left to be inferred from blur.
-void test_a_region_is_asked_at_its_own_size_and_says_when_it_is_not() {
+// A region is asked for at its own size, whatever that size is. An ask below the crop is an upload
+// shrunk on the way out and an answer shrunk back over a surround pixel-lock keeps byte-identical, so
+// the whole property is "never smaller than what was marked, bar the grid the engine snaps to".
+void test_a_region_is_asked_at_its_own_size() {
     const auto asked_size = [](const json& compiled) {
         const std::string size = compiled["request"]["size"].get<std::string>();
         const std::size_t x = size.find('x');
         return std::pair{std::stoi(size.substr(0, x)), std::stoi(size.substr(x + 1))};
     };
+    const auto asked_matches_crop = [&](Harness& harness, const json& compiled, int multiple) {
+        const int crop_w = compiled["region"]["crop"][2].get<int>();
+        const int crop_h = compiled["region"]["crop"][3].get<int>();
+        const auto [asked_w, asked_h] = asked_size(compiled);
+        CHECK(asked_w >= crop_w && asked_w - crop_w < multiple);
+        CHECK(asked_h >= crop_h && asked_h - crop_h < multiple);
+        // The price line a person reads before the press is the size that goes out.
+        const json quote = harness.value("ai.intent", json{{"recipe", "inpaint-remove"}})["quote"];
+        CHECK_EQ(quote["size"][0].get<int>(), asked_w);
+        CHECK_EQ(quote["size"][1].get<int>(), asked_h);
+    };
 
+    const auto whole_canvas_ask = [](Harness& harness, int width, int height) {
+        harness.value("doc.new",
+                      json{{"width", width}, {"height", height},
+                           {"fill", json::array({30, 40, 50, 255})}});
+        harness.value("select.rect", json{{"rect", json::array({0, 0, width, height})}});
+        harness.value("server.connect", json::object());
+        return harness.value("ai.preview", json{{"recipe", "inpaint-remove"}});
+    };
+
+    const int multiple = [] {
+        Harness probe;
+        probe.value("doc.new", json{{"width", 64}, {"height", 64},
+                                    {"fill", json::array({0, 0, 0, 255})}});
+        probe.value("server.connect", json::object());
+        return probe.state.ai.roles.size_policy.multiple;
+    }();
+
+    // A mark over a full-HD canvas: its grown crop is the canvas.
     Harness h;
     h.value("doc.new",
             json{{"width", 1440}, {"height", 1080}, {"fill", json::array({30, 40, 50, 255})}});
     h.value("select.rect", json{{"rect", json::array({200, 200, 1000, 700})}});
     h.value("server.connect", json::object());
-    const int multiple = h.state.ai.roles.size_policy.multiple;
+    asked_matches_crop(h, h.value("ai.preview", json{{"recipe", "inpaint-remove"}}), multiple);
 
-    // The case that was reported: a mark over a full-HD canvas. Its grown crop is the canvas - 1.56 MP,
-    // inside the 2 MP the models on this box publish - so the ask is the crop, bar the grid the engine
-    // snaps to anyway, and nothing is thrown away.
-    // The ceiling the compile used is on the wire beside the recipe that used it: the model's published
-    // `soft_pixel_cap`, not a number the reader has to remember.
-    bool reported = false;
-    const json recipes_table = h.value("ai.recipes", json::object());
-    for (const json& row : recipes_table["recipes"]) {
-        if (row["id"].get<std::string>() == "inpaint-remove") {
-            reported = true;
-            CHECK_EQ(row["region_max_area_px"].get<int>(), 2097152);
-        }
-    }
-    CHECK(reported);
-
-    const json inside = h.value("ai.preview", json{{"recipe", "inpaint-remove"}});
-    CHECK(!inside["region"]["resampled"].get<bool>());
-    // And the price line says the same thing before the press, not only after it.
-    CHECK(!h.value("ai.intent", json{{"recipe", "inpaint-remove"}})["quote"]["resampled"].get<bool>());
-    CHECK_NEAR(inside["region"]["scale"].get<double>(), 1.0, 1e-12);
-    const int crop_w = inside["region"]["crop"][2].get<int>();
-    const int crop_h = inside["region"]["crop"][3].get<int>();
-    const auto [asked_w, asked_h] = asked_size(inside);
-    CHECK(asked_w >= crop_w && asked_w - crop_w < multiple);
-    CHECK(asked_h >= crop_h && asked_h - crop_h < multiple);
-
-    // Past the ceiling the shrink is real, and the plan says so instead of leaving it to be noticed as
-    // softness. Scaled by area, so the shape of the region survives the trip.
+    // And at 3.8 MP, the size the compile used to cut back to 2 MP before asking.
     Harness wide;
-    wide.value("doc.new",
-               json{{"width", 2400}, {"height", 1600}, {"fill", json::array({30, 40, 50, 255})}});
-    wide.value("select.rect", json{{"rect", json::array({0, 0, 2400, 1600})}});
-    wide.value("server.connect", json::object());
-    const json over = wide.value("ai.preview", json{{"recipe", "inpaint-remove"}});
-    CHECK(over["region"]["resampled"].get<bool>());
-    CHECK(wide.value("ai.intent", json{{"recipe", "inpaint-remove"}})["quote"]["resampled"].get<bool>());
-    CHECK(over["region"]["scale"].get<double>() < 1.0);
-    const auto [shrunk_w, shrunk_h] = asked_size(over);
-    CHECK_NEAR(static_cast<double>(shrunk_w) / static_cast<double>(shrunk_h), 1.5, 0.05);
-    // The ask stays inside the ceiling rather than being snapped back over it on the grid.
-    CHECK(shrunk_w * shrunk_h <= 2097152);
+    const json over = whole_canvas_ask(wide, 2400, 1600);
+    asked_matches_crop(wide, over, multiple);
+    const auto [wide_w, wide_h] = asked_size(over);
+    CHECK(wide_w >= 2400 && wide_h >= 1600);
 
-    // And the landing - the path that actually puts the answer on the document, not the preview - says
-    // so too. A plan rebuilt from the job record used to come back unscaled, so the sentence about the
-    // rescale only appeared when someone composited by hand.
+    // The press - the path that actually puts an answer on the document, not the preview - carries the
+    // same ask on its record, so nothing rescales between the two.
     const json pressed = wide.value("ai.remove", json::object());
     REQUIRE(pressed.contains("job"));
     const std::string job_id = pressed["job"]["id"].get<std::string>();
     const json settled = wide.value("job.wait", json{{"id", job_id}, {"timeout", 30}});
     CHECK_EQ(settled["state"].get<std::string>(), std::string("succeeded"));
     const json record = wide.value("job.get", json{{"id", job_id}});
-    CHECK(record["landing"]["resampled"].get<bool>());
-    const std::string log_line = wide.value("log.tail", json{{"count", 40}}).dump();
-    CHECK(log_line.find("rescaled to") != std::string::npos);
-    CHECK(log_line.find("pixel ceiling") != std::string::npos);
+    CHECK_EQ(record["landing"]["requested"][0].get<int>(),
+             over["region"]["requested"][0].get<int>());
+    CHECK_EQ(record["landing"]["requested"][1].get<int>(),
+             over["region"]["requested"][1].get<int>());
 }
 
 void test_an_unconfigured_server_names_the_settings() {
@@ -4712,8 +4704,8 @@ void test_upscale_model_choice_and_non_native_target() {
     h.value("doc.version.select", json{{"id", original_version}});
     CHECK_EQ(h.state.doc.checksum(), original);
 
-    // Regression for the original 4-MP input bug: edit models have a 2-MP region
-    // budget, but a native ESRGAN 2x output of 16 MP is valid under the document cap.
+    // Regression for the original 4-MP input bug: a native ESRGAN 2x output of 16 MP is a valid
+    // upscale ask, and the request uploads the source rather than a resample of it.
     h.value("doc.new", json{{"width", 2048}, {"height", 2048}});
     const json large = h.value("ai.preview", json{{"recipe", "upscale"},
         {"model", two_x.id}, {"output_width", 4096}, {"output_height", 4096}});
@@ -5453,7 +5445,7 @@ int main() {
     test_an_answer_lands_on_the_document_and_undoes_completely();
     test_the_selection_panel_runs_its_intent_through_one_command();
     test_each_ask_takes_its_own_seed_and_a_pin_holds_one();
-    test_a_region_is_asked_at_its_own_size_and_says_when_it_is_not();
+    test_a_region_is_asked_at_its_own_size();
     test_an_unconfigured_server_names_the_settings();
     test_server_settings_without_network();
     test_an_option_left_out_keeps_the_policy_the_table_asked_for();

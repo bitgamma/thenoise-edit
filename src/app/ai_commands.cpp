@@ -257,23 +257,11 @@ Attempt build_assembly(const char* command, AppState& state, const json& args, b
     if (deferred && recipe->endpoint == ai::Endpoint::edits &&
         recipe->region == ai::RegionScope::selection) {
         const Extent target = deferred->target;
-        const ai::RegionPolicy policy = policy_for(state, recipe);
         const Extent requested = ai::edit_output_size(target,
             state.ai.roles.size_policy.multiple);
-        if (requested.w > ai::kMaxGeneratedDimensionPx ||
-            requested.h > ai::kMaxGeneratedDimensionPx ||
-            (policy.max_area_px > 0 &&
-             static_cast<std::int64_t>(requested.w) * requested.h > policy.max_area_px)) {
-            return Attempt{false, Assembly{}, fail(command,
-                "deferred upscale " + std::to_string(target.w) + "x" +
-                std::to_string(target.h) + " needs a " +
-                std::to_string(requested.w) + "x" + std::to_string(requested.h) +
-                " model output, beyond this edit model's output limits")};
-        }
         region.assembled.plan.crop = Rect{0, 0, state.doc.width(), state.doc.height()};
         region.assembled.plan.mask_bounds = region.assembled.coverage.bounds();
         region.assembled.plan.requested = requested;
-        region.assembled.plan.resampled = false;
         region.assembled.generative_upscale = true;
         region.assembled.upscale_target = target;
         region.assembled.coverage_source = "selection (full image at deferred resolution)";
@@ -558,13 +546,11 @@ std::optional<RequestQuote> quote_request(AppState& state, const ai::Recipe& rec
             state.deferred_upscale->document_epoch == state.document_epoch) {
             plan.requested = ai::edit_output_size(state.deferred_upscale->target,
                 state.ai.roles.size_policy.multiple);
-            plan.resampled = false;
         }
     }
     RequestQuote quote;
     quote.endpoint = ai::request_path(recipe.endpoint);
     quote.size = plan.requested;
-    quote.resampled = plan.resampled;
     if (state.ai.registry != nullptr) {
         const ai::ModelEntry* entry = state.ai.registry->resolved_model(recipe.role);
         if (entry != nullptr) {
@@ -688,12 +674,7 @@ void register_ai_commands(AppState& state, CommandTable& table) {
                                 {"enhance", recipe.enhance},
                                 {"composite", composite_policy_json(recipe.composite)},
                                 {"model", resolution.model_id},
-                                {"model_reason", resolution.reason},
-                                // The pixel ceiling a region for this recipe compiles under: the model's
-                                // published `soft_pixel_cap`, or the table's stand-in when it publishes
-                                // none. Without it a driver can see `resampled` but not the number the
-                                // region was measured against.
-                                {"region_max_area_px", policy_for(state, &recipe).max_area_px}});
+                                {"model_reason", resolution.reason}});
         }
         return command_ok(json{{"recipes", rows},
                                {"directory", state.ai.resource_dir + "/recipes"}});
@@ -742,7 +723,6 @@ void register_ai_commands(AppState& state, CommandTable& table) {
         landing.crop = assembled.plan.crop;
         landing.mask_bounds = assembled.plan.mask_bounds;
         landing.requested = assembled.plan.requested;
-        landing.resampled = assembled.plan.resampled;
         landing.canvas = state.doc.size();
         landing.upscale_target = assembled.upscale_target;
         landing.generative_upscale = assembled.generative_upscale;

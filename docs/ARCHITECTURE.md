@@ -941,7 +941,8 @@ What the dev box taught this list (`probes/2026-10-09-live-server.md`):
   may bake in a model id — resolution is `recipe + labels + downloaded` over what is answered now.
   `GET /models` is the short list (the useful one); `?show_all=true` is the whole catalogue.
 * **`recipe_options` per entry describes the model's settings** (`steps`, `cfg_scale`,
-  `width`, `height`, `soft_pixel_cap`) for planning and estimates. The API accepts omitted
+  `width`, `height`) for planning and estimates; the same object carries `soft_pixel_cap`, which is
+  read by nothing — it names what a model is happiest at, not a limit. The API accepts omitted
   `steps`/`cfg_scale` and applies its own defaults; the editor sends these only as explicit overrides.
 * **An `image` label does not mean a distinct model.** `Krea-2-VAE` appears as a
   `thenoise`+`image` entry with its own defaults; it is a VAE-swap alias. No field separates it
@@ -986,17 +987,15 @@ Input: `(document composite, selection mask, recipe)` → one compiled request.
              crop you get, and expect returned dims != requested dims regardless (the resample
              below already handles it). The number lives in roles.json / the recipe policy,
              nowhere else
-5. FIT       a crop inside the model's pixel ceiling is asked for at its **own** size — the upload,
-             the `size` field and the answer describe the same pixels, so nothing is resampled at
-             either end. Only above the ceiling does it scale down, uniformly by area; record
-             `scale` *and* `requested` = that scale rounded **up** to the multiple, because the two
-             are not proportional and the inverse map needs the size, not the scale.
-             The ceiling is the model's `soft_pixel_cap` from `/v1/models` (2 MP on
-             `Flux-2-Klein-9B-TheNoise`, measured 2026-10-23) and `roles.json`'s `max_area_px` only
-             for a model that publishes none — a ceiling invented here shrinks answers the box would
-             have served at full size, and a shrunk ask resampled back over a locked surround is the
-             same picture, softer: a Change that visibly did nothing. When it happens the plan says
-             so (`region.resampled`, in the preview, the landing and the log)
+5. ASK       the crop's **own** size: the upload, the `size` field and the answer describe the same
+             pixels, and nothing is resampled at either end. There is no ceiling in this step and
+             none may be added. An ask below the crop is an upload shrunk on the way out and an
+             answer resampled back over a surround the composite holds byte-identical — the same
+             picture, softer, a Change that visibly did nothing. What a picture is too big for is
+             the engine's decision, not this app's: `soft_pixel_cap` is advice the box enforces
+             nowhere, and an over-large ask is answered by the engine's own sentence
+             (`size_rejected`). The largest possible ask is therefore the document's own, bounded
+             by `core/document`'s `kMaxCanvasPixels` and nowhere else
 6. CROP      flattened base = visible layers below ∪ active layer (`Document::flatten_over`),
              alpha flattened over a colour sampled from the mask ring (never over plain
              white/black) — `flatten_over_ring(crop, coverage_in_crop)`
@@ -1173,7 +1172,7 @@ ServerProfile (N of them, one active):
   timeout_request   max(600 s, 4 × wait), where the wait is this box's measured time for the exact shape
                     or, when the shape is new, its measured time for the model scaled by pixels × steps
                     ← local diffusion is slow by design, and a compiled region is a shape that has never
-                    been run before: a masked edit at the pixel ceiling measured 71.1 s on the dev box,
+                    been run before: a masked edit at 1920×1088 measured 71.1 s on the dev box,
                     which a 60 s floor reported as a dead server
   verify_tls        on by default; per-profile opt-out for self-signed LAN certs
   prefixes          try /v1, fall back to /api/v1 (both documented)
@@ -1572,7 +1571,7 @@ Every class is `FailureClass` in `ai/http`, is carried on the job record (`failu
 | `no_model_loaded` | 503 | offers `server.load` and says the swap costs tens of seconds |
 | `model_not_found` | 404 | the model is not on this server: re-resolve the role or import it. Discovery greys it in the picker and gives the `lemonade import` when the box offers it |
 | `not_edit_capable` | 400 whose **body** names editing (`edit`, `instruct`, `image-to-image`) | resolve the edit role elsewhere. Endpoint is not evidence of cause: a 400 from `/images/edits` because a field was missing is a `refusal`, and classifying it by path once told the user to mark a working editor as incapable |
-| `size_rejected` | 400 whose body names size/width/height/resolution | clamp to the size policy and retry — a non-multiple is *snapped*, not refused (measured), so this row means out of range |
+| `size_rejected` | 400 whose body names size/width/height/resolution | report the engine's sentence naming the size. Nothing clamps and nothing retries: a silent resize is the downscale the region compiler exists to avoid |
 | `refusal` | any other non-2xx, or a 200 whose body is not JSON from a non-image path | show the field list from the preview; the server's body is kept verbatim in the job record |
 | `timeout` | transfer timeout | Retry at a smaller `size`/`steps`; the timeout was the ETA×4 the latency EMA predicted, so this is a real signal about the box |
 | `bad_image` | 2xx with no `data[0].b64_json`, undecodable base64, or a PNG that does not decode | the answer is not in the reply: nothing was composited, the job is `failed`, and the raw body is on the record |

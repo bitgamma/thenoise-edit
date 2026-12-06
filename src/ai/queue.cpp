@@ -103,7 +103,6 @@ nlohmann::json JobRecord::json() const {
     nlohmann::json landing_json{{"crop", rect_json(landing.crop)},
                                 {"mask_bounds", rect_json(landing.mask_bounds)},
                                 {"requested", extent_json(landing.requested)},
-                                {"resampled", landing.resampled},
                                 {"canvas", extent_json(landing.canvas)},
                                 {"upscale_target", extent_json(landing.upscale_target)},
                                 {"generative_upscale", landing.generative_upscale},

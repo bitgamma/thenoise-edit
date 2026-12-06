@@ -8,6 +8,47 @@ upscaling are implemented; best-quality generative upscaling remains a separate 
 prior 2026-10-26 notes below remain historical.
 `AGENTS.md` is normative and outranks this file.
 
+## 2026-12-06 - The compiler asks for what the document holds; no pixel cap survives
+
+**Reported:** edits over large images come back downscaled — the same picture, softer.
+
+**What it was.** Two limits, both invented on this side of the wire. `RegionPolicy.max_area_px`
+(2 MP in `roles.json`, overridden by a model's published `soft_pixel_cap`) made `plan_region` shrink
+any larger crop: the upload went out Lanczos-downscaled and the answer came back Lanczos-upscaled
+over a surround pixel-lock keeps byte-identical, so past the ceiling an edit could only ever look
+like softness. `kMaxGeneratedDimensionPx = 4096` then refused the whole request above that per axis,
+so a legitimate 6000x4000 document — well inside the 64 MP the document model accepts — could not be
+AI-edited at all. Neither number was measured: `/models` publishes no hard dimension, `git log -S`
+traces 4096 to one feature commit with no probe behind it, and the box serves far past 2 MP —
+`soft_pixel_cap` names what a model is happiest at and nothing enforces it. This is the seed bug's
+lesson repeated: an inferred bound is a guess.
+
+**Landed.** `RegionPolicy` is `(context_ratio, min_context_px, size_multiple)` and the compile is
+bbox -> grow -> clamp -> snap-up: `requested` is the crop's own size on the 16 px grid, never less.
+Gone: `RegionPlan.{scale,resampled}`, `Landing.resampled` and its job-record key,
+`RequestQuote.resampled`, `ai.recipes:region_max_area_px`, `region.{scale,resampled}` on the wire,
+the "rescaled to … for the model's pixel ceiling" log clause, `ImageOptions.soft_pixel_cap` (parsed
+by nothing now), `SizePolicy.max_area_px` and `kMaxGeneratedDimensionPx` with its refusal in
+`build_request` and in `image.upscale.defer`. `size` is still always sent — it was never the bug;
+measured 2026-10-09, omitting it answers the model default 1024² and costs 4x. The only remaining
+bound is the document's own `kMaxCanvasPixels`, which every path that changes size already enforces.
+What the engine serves is the engine's decision: an over-large ask is reported as `size_rejected`
+with the server's sentence, and there is no clamp-and-retry — `ARCHITECTURE.md` described one for
+code that never existed, and a silent clamp is exactly the resize this removes.
+
+**Tests.** `test_region` states the property twice: `test_the_ask_is_the_crop_s_own_size_on_the_grid`
+(a 16 MP region asks 16 MP) and `test_the_ask_never_drops_below_the_crop`, a four-figure sweep over
+two canvases asserting `crop <= requested < crop + one multiple`. `test_provider` builds an 8192²
+ask instead of refusing it. `test_app` agrees the preview, the price line and the job record name
+the same size for a 2400x1600 press. `ai_job_probe` checks the same claim per verb. 52/52 hermetic,
+warning-free.
+
+**Open, and it is a live question.** What the box does with a 16 MP ask is unmeasured: best case a
+400 naming the size before any model runs, worst case a long run. The ETA stays a measurement and
+the request timeout already scales by pixels x steps over a 600 s floor, so the app waits rather
+than declaring a dead server. Needs `$THENOISE_URL`/`$THENOISE_API_KEY` for ~1 image (a 3840x2160
+edit) plus a few refused asks to establish the real edge, written to `docs/probes/`.
+
 ## 2026-12-01 - Guided tutorial
 
 Help > Tutorial (also available from Welcome) presents short, animated, illustrated

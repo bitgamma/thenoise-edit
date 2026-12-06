@@ -145,12 +145,17 @@ def seed_and_resample_claims(p: Probe, wire: wd.Wire, row: dict, words: dict, se
     p.check(wire.call("ai.preview", asked)["seed_source"] == "random",
             f'{row["id"]}: the next ask draws again')
 
-    # A mark this small is nowhere near a pixel ceiling, so the answer is asked for at the region's own
-    # size: a resample here would mean the ceiling was invented rather than measured.
-    p.check(first["region"]["resampled"] is False, f'{row["id"]}: the region was not shrunk',
-            f'crop {first["region"]["crop"]} asked {first["region"]["requested"]}')
+    # The ask is the region's own size, bar the grid. Anything smaller is an upload shrunk on the way
+    # out and an answer shrunk back over a surround the composite keeps byte-identical.
+    crop = first["region"]["crop"]
+    requested = first["region"]["requested"]
+    p.check(requested[0] >= crop[2] and requested[0] - crop[2] < 16 and
+            requested[1] >= crop[3] and requested[1] - crop[3] < 16,
+            f'{row["id"]}: the region is asked at its own size',
+            f'crop {crop} asked {requested}')
     intent = wire.call("ai.intent", {"recipe": row["recipe"]})
-    p.check(intent["quote"]["resampled"] is False, f'{row["id"]}: the price line says the same')
+    p.check(intent["quote"]["size"] == requested, f'{row["id"]}: the price line says the same',
+            f'{intent["quote"]["size"]} vs {requested}')
 
 
 def preview_claims(p: Probe, wire: wd.Wire, row: dict, words: dict, seed: int, model: str) -> None:

@@ -14,8 +14,6 @@
 
 namespace noise::ai {
 
-inline constexpr int kMaxGeneratedDimensionPx = 4096;
-
 // The tier-1 field set, per endpoint. This function is the only place a field can enter a request:
 // `build_request` adds nothing it has not checked here, and a field absent from this table is
 // unreachable. Tier 2 (`negative_prompt`, `sigmas`, `sampler`, `kv_cache`, the in-generate upscale

@@ -24,16 +24,11 @@ using noise::ai::prep_names;
 // The test's own region policy, chosen so the numbers in the assertions are the test's rather than the
 // shipped table's: a compile is checked against the policy it was handed, and `test_roles` is what checks
 // the table's values.
-constexpr noise::ai::RegionPolicy kPolicy{0.25, 8, 16, 4096 * 4096};
-// A budget these tests fit against: under a 4000x3000 region and over the sizes the map-back checks use.
-// The shipped budget belongs to `roles.json` and is checked in `test_roles`, not here.
-constexpr int kFitAreaPx = 1024 * 1024;
+constexpr noise::ai::RegionPolicy kPolicy{0.25, 8, 16};
 
 // The policy of a frame compile: no context growth, because a frame is meant to *be* the region, which
-// is what makes `crop == frame` checkable rather than implied. `kTightFramePolicy` is the same grid over
-// a budget a big canvas cannot fit.
-constexpr noise::ai::RegionPolicy kFramePolicy{0.0, 0, 16, 4096 * 4096};
-constexpr noise::ai::RegionPolicy kTightFramePolicy{0.0, 0, 16, 1024 * 1024};
+// is what makes `crop == frame` checkable rather than implied.
+constexpr noise::ai::RegionPolicy kFramePolicy{0.0, 0, 16};
 
 
 namespace {
@@ -124,9 +119,12 @@ void test_a_frame_keeps_its_ratio_from_preset_to_pixels() {
               frame.right() <= plan.crop.right() && frame.bottom() <= plan.crop.bottom());
         CHECK(plan.requested.w % kFramePolicy.size_multiple == 0);
         CHECK(plan.requested.h % kFramePolicy.size_multiple == 0);
-        // A frame inside the ceiling is asked at its own size bar the grid it must sit on: nothing of it
-        // is thrown away, so a 16:9 frame does not come back as a shrunk 16:9 frame.
-        CHECK(!plan.resampled);
+        // A frame is asked at its own size bar the grid it must sit on: nothing of it is thrown away,
+        // so a 16:9 frame does not come back as a shrunk 16:9 frame.
+        CHECK(plan.requested.w >= frame.w &&
+              plan.requested.w - frame.w < kFramePolicy.size_multiple);
+        CHECK(plan.requested.h >= frame.h &&
+              plan.requested.h - frame.h < kFramePolicy.size_multiple);
         // The answer's centre is the crop's centre, so a wide answer cannot land off to one side of the
         // region it was compiled for.
         const Vec2 centre = plan.to_document(
@@ -142,17 +140,17 @@ void test_a_frame_keeps_its_ratio_from_preset_to_pixels() {
     // A square frame on a square canvas is the canvas: the case that already worked may not move.
     CHECK(frame_for_aspect(Extent{1024, 1024}, AspectRatio{1, 1}) == (Rect{0, 0, 1024, 1024}));
 
-    // Over the budget the request shrinks and the frame does not: the answer arrives smaller and is
-    // mapped back over the whole frame rather than over a corner of it.
-    const Extent big{4096, 2304};  // 16:9 already, and nine times the budget below
+    // A frame the size of a large photograph is asked at that size, and the map back covers the whole
+    // of it: nothing above a few megapixels is handed to the engine smaller than it was marked.
+    const Extent big{4096, 2304};  // 16:9 already, so the ask is the frame exactly
     const Rect frame = frame_for_aspect(big, AspectRatio{16, 9});
-    const RegionPlan tight = plan_region(big, mask_of(big, frame), kTightFramePolicy).value();
-    CHECK(tight.crop == frame);
-    CHECK(tight.scale < 1.0);
-    CHECK(tight.requested.w < frame.w);
-    CHECK(tight.to_request(Vec2{static_cast<double>(frame.x + frame.w),
-                                static_cast<double>(frame.y + frame.h)})
-              .x > 0.0);
+    const RegionPlan large = plan_region(big, mask_of(big, frame), kFramePolicy).value();
+    CHECK(large.crop == frame);
+    CHECK(large.requested == Extent{frame.w, frame.h});
+    const Vec2 far_corner = large.to_document(
+        Vec2{static_cast<double>(large.requested.w), static_cast<double>(large.requested.h)});
+    CHECK_NEAR(far_corner.x, static_cast<double>(frame.right()), 1e-9);
+    CHECK_NEAR(far_corner.y, static_cast<double>(frame.bottom()), 1e-9);
 }
 
 // A mask that claims nothing compiles to no region. This is the difference the document already draws
@@ -188,7 +186,7 @@ void test_the_crop_grows_for_context_and_stays_on_the_canvas() {
     CHECK(plan.crop.inside(canvas));
     CHECK(plan.crop.w % kPolicy.size_multiple == 0);
     CHECK(plan.crop.h % kPolicy.size_multiple == 0);
-    CHECK_EQ(plan.scale, 1.0);
+    CHECK(plan.requested == Extent{plan.crop.w, plan.crop.h});
     CHECK(plan.snapped_width);
     CHECK(plan.snapped_height);
 
@@ -220,9 +218,10 @@ void test_the_crop_grows_for_context_and_stays_on_the_canvas() {
     CHECK(!small.snapped_height);
 }
 
-// The size sent is always a multiple of the policy's, never smaller than the crop it came from, and
-// never an upscale.
-void test_the_requested_size_honours_the_policy_and_the_budget() {
+// The size sent is a multiple of the policy's, never below the crop it came from, and never an upscale.
+// An ask under the crop is an upload shrunk on the way out and an answer shrunk back over a surround
+// pixel-lock keeps byte-identical; the grid is the only slack and it only ever rounds up.
+void test_the_ask_is_the_crop_s_own_size_on_the_grid() {
     const int multiple = kPolicy.size_multiple;
     const std::vector<Rect> boxes{Rect{4, 4, 1, 1}, Rect{500, 500, 60, 60},
                                   Rect{0, 0, 1024, 1024}, Rect{100, 100, 900, 700}};
@@ -233,62 +232,35 @@ void test_the_requested_size_honours_the_policy_and_the_budget() {
         CHECK(plan.requested.h % multiple == 0);
         CHECK(plan.requested.w >= plan.crop.w);
         CHECK(plan.requested.h >= plan.crop.h);
-        CHECK(plan.scale <= 1.0);
-        CHECK(plan.requested.w >= static_cast<int>(std::ceil(plan.crop.w * plan.scale)));
-        // Inside the ceiling the ask is the crop, so the answer arrives as the region it was compiled
-        // from. The slack is the grid: one multiple, never a fraction of the region.
-        CHECK(!plan.resampled);
         CHECK(plan.requested.w - plan.crop.w < multiple);
         CHECK(plan.requested.h - plan.crop.h < multiple);
     }
 
-    // A region over budget comes down to it, and *inside* the budget: the grid is snapped to within the
-    // ceiling, not after it.
-    RegionPolicy budget = kPolicy;
-    budget.max_area_px = kFitAreaPx;
-    const Extent canvas{4096, 4096};
-    const auto big = plan_region(canvas, mask_of(canvas, Rect{0, 0, 4000, 3000}), budget).value();
-    CHECK(big.scale < 1.0);
-    // The one case that says so out loud: a shrunk ask means a soft answer over a sharp canvas, and
-    // nothing may discover it by eye.
-    CHECK(big.resampled);
-    CHECK(static_cast<double>(big.requested.w) * static_cast<double>(big.requested.h) <=
-          static_cast<double>(budget.max_area_px));
+    // A region of 16 MP asks for 16 MP. Both limits this app used to impose - an area ceiling and a
+    // per-axis one - decided what a person could edit at full resolution on a box that serves far more.
+    const Extent huge{4096, 4096};
+    const auto big = plan_region(huge, mask_of(huge, Rect{0, 0, 4000, 3000}), kPolicy).value();
+    CHECK(big.crop == (Rect{0, 0, 4096, 4096}));
+    CHECK(big.requested == (Extent{4096, 4096}));
 }
 
-// The ceiling governs the ask whichever way the grid falls. A shrunken ask snapped *up* to the multiple
-// went over the top of it - measured on the dev box, a 2400x1600 mark under a 2097152 cap asked
-// 1776x1184, which is 2102784 pixels - and then the model answered its own size instead, so nothing
-// about the plan held. Swept over caps and shapes because the failure needs a particular remainder.
-void test_the_ceiling_holds_whichever_way_the_grid_falls() {
-    constexpr Extent canvas{512, 384};
+// Swept rather than sampled, over two canvas sizes: the claim is about every remainder the grid can
+// hit, and the shapes that used to break the ceiling sat one pixel off a multiple.
+void test_the_ask_never_drops_below_the_crop() {
     int sweeps = 0;
-    for (const int cap : {4096, 16384, 65536, 131072, 262144}) {
+    for (const Extent canvas : {Extent{512, 384}, Extent{1024, 768}}) {
         for (int w = 60; w <= canvas.w; w += 29) {
             for (int h = 60; h <= canvas.h; h += 25) {
-                RegionPolicy policy = kPolicy;
-                policy.max_area_px = cap;
                 const std::optional<RegionPlan> plan =
-                    plan_region(canvas, mask_of(canvas, Rect{20, 16, w, h}), policy);
+                    plan_region(canvas, mask_of(canvas, Rect{20, 16, w, h}), kPolicy);
                 REQUIRE(plan.has_value());
                 ++sweeps;
-                const long long asked = static_cast<long long>(plan->requested.w) *
-                                        static_cast<long long>(plan->requested.h);
-                const long long crop = static_cast<long long>(plan->crop.w) *
-                                       static_cast<long long>(plan->crop.h);
-                CHECK(plan->requested.w % policy.size_multiple == 0);
-                CHECK(plan->requested.h % policy.size_multiple == 0);
-                if (crop > cap) {
-                    CHECK(asked <= cap);
-                }
-                // One fact, reported two ways: the flag says the ask was shrunk, the numbers agree.
-                CHECK(plan->resampled == (plan->scale < 1.0));
-                CHECK(plan->resampled == (asked < crop));
-                // Inside the ceiling the ask is the crop's own size, bar the grid.
-                if (!plan->resampled) {
-                    CHECK(plan->requested.w - plan->crop.w < policy.size_multiple);
-                    CHECK(plan->requested.h - plan->crop.h < policy.size_multiple);
-                }
+                CHECK(plan->requested.w % kPolicy.size_multiple == 0);
+                CHECK(plan->requested.h % kPolicy.size_multiple == 0);
+                CHECK(plan->requested.w >= plan->crop.w);
+                CHECK(plan->requested.h >= plan->crop.h);
+                CHECK(plan->requested.w - plan->crop.w < kPolicy.size_multiple);
+                CHECK(plan->requested.h - plan->crop.h < kPolicy.size_multiple);
             }
         }
     }
@@ -312,28 +284,27 @@ void test_the_map_back_lands_where_the_crop_was() {
         CHECK(std::abs(back.y - point.y) < 1e-9);
     }
 
-    // With a fit in play the request is rounded up to the policy multiple, so it is a little larger
-    // than the scaled crop - and the answer still covers exactly the crop. Mapping by `scale` instead
-    // of by the size that was asked for would land the paste past the pixels it came from, which is
-    // the drift the result compositor would otherwise inherit.
-    RegionPolicy budget = kPolicy;
-    budget.max_area_px = kFitAreaPx;
-    const Extent huge{4096, 4096};
-    const auto fit = plan_region(huge, mask_of(huge, Rect{0, 0, 4000, 3000}), budget).value();
-    CHECK(fit.scale < 1.0);
-    CHECK(fit.requested.w * fit.requested.h <= budget.max_area_px * 2);
-    const Vec2 far = fit.to_document(
-        Vec2{static_cast<double>(fit.requested.w), static_cast<double>(fit.requested.h)});
-    CHECK(std::abs(far.x - static_cast<double>(fit.crop.right())) < 1e-9);
-    CHECK(std::abs(far.y - static_cast<double>(fit.crop.bottom())) < 1e-9);
+    // The map is by the two sizes, not by a ratio: a canvas off the grid is asked for a little larger
+    // than the crop and the answer still covers exactly the crop. Mapping by anything else lands the
+    // paste past the pixels it came from, which is the drift the result compositor would inherit.
+    const Extent off_grid{1000, 999};
+    const auto stretched =
+        plan_region(off_grid, mask_of(off_grid, Rect{0, 0, 900, 800}), kPolicy).value();
+    CHECK(stretched.crop == (Rect{0, 0, 1000, 999}));
+    CHECK(stretched.requested.w > stretched.crop.w);
+    CHECK(stretched.requested.h > stretched.crop.h);
+    const Vec2 far = stretched.to_document(
+        Vec2{static_cast<double>(stretched.requested.w), static_cast<double>(stretched.requested.h)});
+    CHECK(std::abs(far.x - static_cast<double>(stretched.crop.right())) < 1e-9);
+    CHECK(std::abs(far.y - static_cast<double>(stretched.crop.bottom())) < 1e-9);
 
-    // Every pixel centre of a fitted request maps back inside the crop it came from.
+    // Every pixel centre of the request maps back inside the crop it came from.
     for (const Vec2 point : {Vec2{0.5, 0.5}, Vec2{137.25, 812.75},
-                             Vec2{static_cast<double>(fit.requested.w) - 0.5,
-                                  static_cast<double>(fit.requested.h) - 0.5}}) {
-        const Vec2 back = fit.to_document(point);
-        CHECK(back.x >= static_cast<double>(fit.crop.x) && back.x <= static_cast<double>(fit.crop.right()));
-        CHECK(back.y >= static_cast<double>(fit.crop.y) && back.y <= static_cast<double>(fit.crop.bottom()));
+                             Vec2{static_cast<double>(stretched.requested.w) - 0.5,
+                                  static_cast<double>(stretched.requested.h) - 0.5}}) {
+        const Vec2 back = stretched.to_document(point);
+        CHECK(back.x >= static_cast<double>(stretched.crop.x) && back.x <= static_cast<double>(stretched.crop.right()));
+        CHECK(back.y >= static_cast<double>(stretched.crop.y) && back.y <= static_cast<double>(stretched.crop.bottom()));
     }
 }
 
@@ -542,9 +513,9 @@ int main() {
     test_a_frame_keeps_its_ratio_from_preset_to_pixels();
     test_a_mask_with_no_coverage_compiles_to_nothing();
     test_the_crop_grows_for_context_and_stays_on_the_canvas();
-    test_the_requested_size_honours_the_policy_and_the_budget();
+    test_the_ask_is_the_crop_s_own_size_on_the_grid();
     test_the_map_back_lands_where_the_crop_was();
-    test_the_ceiling_holds_whichever_way_the_grid_falls();
+    test_the_ask_never_drops_below_the_crop();
     test_prep_touches_the_hole_and_never_the_context();
     test_each_prep_keeps_what_it_says_and_loses_what_it_says();
     test_the_prep_vocabulary_is_the_one_home();

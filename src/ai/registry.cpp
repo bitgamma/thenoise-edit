@@ -196,11 +196,6 @@ std::optional<RoleTable> parse_roles(const nlohmann::json& body, const std::stri
         if (!ok) {
             return std::nullopt;
         }
-        table.size_policy.max_area_px =
-            integer_member(size, "max_area_px", 1024 * 1024, error, origin + ".size_policy", ok);
-        if (!ok) {
-            return std::nullopt;
-        }
     }
     if (body.contains("context_policy")) {
         if (!body.at("context_policy").is_object()) {

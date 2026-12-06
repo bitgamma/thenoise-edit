@@ -39,7 +39,7 @@ using noise::ai::RegionPolicy;
 // The test's own region policy, chosen so the numbers in the assertions are the test's rather than the
 // shipped table's: a compile is checked against the policy it was handed, and `test_roles` is what checks
 // the table's values.
-constexpr noise::ai::RegionPolicy kPolicy{0.35, 64, 16, 4096 * 4096};
+constexpr noise::ai::RegionPolicy kPolicy{0.35, 64, 16};
 
 
 namespace {
@@ -162,7 +162,6 @@ void test_the_fixture_describes_the_case() {
     CHECK(f.plan.crop.right() < kWidth);     // ... and the crop does not
     CHECK(f.plan.crop.y > 0);
     CHECK(f.plan.crop.bottom() < kHeight);
-    CHECK_NEAR(f.plan.scale, 1.0, 1e-12);
     CHECK(f.plan.requested == Extent{f.plan.crop.w, f.plan.crop.h});
     CHECK(f.coverage.bounds().x == 0);
     CHECK(f.coverage.area() < static_cast<double>(area(f.coverage.bounds())));  // partly covered
@@ -290,7 +289,7 @@ void test_the_two_ends_of_the_coverage_scale_are_exact() {
 // A crop whose context is switched off, so the selection abuts the crop edge and the lock band has
 // something to do: with the default context the mask is always further from the crop edge than any
 // feather reaches, and a band that never bites is a band nobody can test.
-constexpr RegionPolicy kTightPolicy{0.0, 0, 16, 1024 * 1024};
+constexpr RegionPolicy kTightPolicy{0.0, 0, 16};
 
 RegionPlan tight_plan(const Mask& coverage) {
     return plan_region(kCanvas, coverage, kTightPolicy).value();
@@ -487,49 +486,55 @@ void test_an_answer_lands_on_the_crop_it_came_from() {
         CHECK(std::abs(found / kWidth - (expected.y - 0.5)) <= 2.0);
     }
 
-    // Fitted: the plan scaled the crop down to fit the budget, so the answer is smaller than the
-    // crop and every pixel of it is a resample.
+    // The asked size is not the crop size whenever the canvas sits off the grid, so the answer is a
+    // resample onto the crop even though nothing was shrunk: the compositor maps by the two sizes, and
+    // a feature in the answer has to land where the plan maps it.
     {
-        // A budget the test fits against, so the resample below is a real shrink rather than a 1:1
-        // pass. The shipped limit belongs to `roles.json` and is checked in `test_roles`.
-        RegionPolicy budget = kPolicy;
-        budget.max_area_px = 1024 * 1024;
-        const Extent canvas{1600, 1200};
-        const Mask coverage = blob(canvas, Rect{50, 50, 1400, 1000});
-        const RegionPlan plan = plan_region(canvas, coverage, budget).value();
-        CHECK(plan.scale < 1.0);
+        const Extent canvas{1000, 999};
+        const Mask coverage = blob(canvas, Rect{10, 10, 900, 800});
+        const RegionPlan plan = plan_region(canvas, coverage, kPolicy).value();
         CHECK(plan.requested != Extent{plan.crop.w, plan.crop.h});
 
         Image target = Image::filled(canvas, 100, 100, 100, 255);
         Image answer = Image::filled(plan.requested, 0, 0, 0, 255);
-        const int marker_x = 300;
-        const int marker_y = 200;
-        std::uint8_t* bright = answer.at(marker_x, marker_y);
-        bright[0] = bright[1] = bright[2] = 255;
+        // A block rather than one bright pixel: the resample is a slight downscale, and a lone sample is
+        // at the mercy of where the destination grid falls. A plateau keeps its peak and its centre.
+        const Rect marker{300, 200, 16, 16};
+        for (int y = marker.y; y < marker.bottom(); ++y) {
+            for (int x = marker.x; x < marker.right(); ++x) {
+                std::uint8_t* bright = answer.at(x, y);
+                bright[0] = bright[1] = bright[2] = 255;
+            }
+        }
 
-        const ComposeReport report = compose_result(target, target, answer, plan, coverage, CompositePolicy{0, false, 0})
-                                                    ;
+        const ComposeReport report = compose_result(target, target, answer, plan, coverage,
+                                                    CompositePolicy{0, false, 0});
         CHECK(report.composed);
         CHECK(report.answered_as_requested);
-        const Vec2 expected = plan.to_document(Vec2{static_cast<double>(marker_x) + 0.5,
-                                                   static_cast<double>(marker_y) + 0.5});
-        int found_x = -1;
-        int found_y = -1;
-        int found_value = -1;
+
+        int peak = -1;
+        double centre_x = 0.0;
+        double centre_y = 0.0;
+        int plateau = 0;
         for (int y = plan.crop.y; y < plan.crop.bottom(); ++y) {
             for (int x = plan.crop.x; x < plan.crop.right(); ++x) {
-                if (target.at(x, y)[0] > found_value) {
-                    found_value = target.at(x, y)[0];
-                    found_x = x;
-                    found_y = y;
+                const int value = target.at(x, y)[0];
+                if (value > peak) {
+                    peak = value;
+                }
+                if (value == 255) {
+                    centre_x += x;
+                    centre_y += y;
+                    ++plateau;
                 }
             }
         }
-        // Not necessarily 255: no destination sample need land exactly on the impulse, and a filter
-        // with a finite tap is free to peak below it. Where the peak is is the assertion.
-        CHECK(found_value >= 200);
-        CHECK(std::abs(found_x - (expected.x - 0.5)) <= 2.0);
-        CHECK(std::abs(found_y - (expected.y - 0.5)) <= 2.0);
+        CHECK_EQ(peak, 255);
+        CHECK(plateau >= marker.w * marker.h / 2);
+        const Vec2 expected = plan.to_document(Vec2{marker.x + marker.w / 2.0,
+                                                    marker.y + marker.h / 2.0});
+        CHECK(std::abs(centre_x / plateau - (expected.x - 0.5)) <= 2.0);
+        CHECK(std::abs(centre_y / plateau - (expected.y - 0.5)) <= 2.0);
     }
 
     // The engine answers the snapped size, which is not the size that was asked for. The answer still

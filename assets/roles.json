@@ -1,8 +1,7 @@
 {
   "format": 1,
   "size_policy": {
-    "multiple": 16,
-    "max_area_px": 2097152
+    "multiple": 16
   },
   "context_policy": {
     "ratio": 0.35,

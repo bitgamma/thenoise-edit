@@ -178,7 +178,7 @@ void test_the_whitelist_is_per_endpoint() {
 // The load-bearing assertion of this whole layer: the fields that go out are exactly the ones the table
 // allows, checked on the serialized bytes rather than on a struct a caller could ignore.
 void test_what_goes_out_is_exactly_the_table() {
-    const SizePolicy policy{16, 1024 * 1024};
+    const SizePolicy policy{16};
 
     const Built edit = build(json{{"endpoint", "edits"}}, policy, png(), 7);
     REQUIRE(edit.error.empty());
@@ -259,7 +259,7 @@ void test_what_goes_out_is_exactly_the_table() {
 // The builder refuses what the server would refuse, and says which field: a request that costs a round
 // trip and a model swap to learn that `steps` was 5 is a bug in the builder.
 void test_a_request_the_server_could_not_answer_is_refused_here() {
-    const SizePolicy policy{16, 1024 * 1024};
+    const SizePolicy policy{16};
 
     // The region is uploaded, so an absent or non-PNG blob is refused before anything leaves: the server
     // would answer 400 with a body that says nothing about which part was wrong.
@@ -296,10 +296,16 @@ void test_a_request_the_server_could_not_answer_is_refused_here() {
     ragged.width = 63;
     refusal("multiple", ragged);
 
-    RequestInput huge = base;
-    huge.width = 8192;
-    huge.height = 8192;
-    refusal("ceiling", huge);
+    // An ask this side used to refuse above 4096 per axis is built and sent: how large a picture the
+    // engine serves is the engine's decision, and a document this app accepts is a document it may edit.
+    RequestInput large = base;
+    large.width = 8192;
+    large.height = 8192;
+    std::string large_error;
+    const std::optional<BuiltRequest> built_large = build_request(large, policy, large_error);
+    REQUIRE(built_large.has_value());
+    CHECK(large_error.empty());
+    CHECK_EQ(field_text(*built_large, "size"), std::string("8192x8192"));
 
     RequestInput no_defaults = base;
     no_defaults.model = nullptr;
@@ -343,7 +349,7 @@ void test_a_request_the_server_could_not_answer_is_refused_here() {
 // bytes and nothing else: it is how a job record, and `prep_proof.py`, prove the model saw the region
 // the compiler built rather than something else that was on the canvas.
 void test_the_upload_blob_names_the_pixels_and_nothing_else() {
-    const SizePolicy policy{16, 1024 * 1024};
+    const SizePolicy policy{16};
     const Built first = build(json{{"endpoint", "edits"}}, policy, png(), 7);
     REQUIRE(first.error.empty());
     const json preview = first.request.preview_json();
@@ -373,7 +379,7 @@ void test_the_upload_blob_names_the_pixels_and_nothing_else() {
 // 3000000000, while `/images/generations` takes both. The stricter endpoint therefore decides what the
 // field carries, and the builder refuses over it by name instead of sending it to be misread.
 void test_a_seed_the_field_cannot_carry_is_refused_here() {
-    const SizePolicy policy{16, 1024 * 1024};
+    const SizePolicy policy{16};
     for (const std::uint64_t seed : {std::uint64_t(1), kMaxSeed - 1, kMaxSeed}) {
         const Built built = build(json{{"endpoint", "edits"}}, policy, png(), seed);
         REQUIRE(built.error.empty());
@@ -407,7 +413,7 @@ BuiltRequest build_ordered_images(const Recipe& recipe, const std::vector<std::v
     }
     std::string error;
     const std::optional<BuiltRequest> built =
-        build_request(std::move(input), SizePolicy{16, 1024 * 1024}, error);
+        build_request(std::move(input), SizePolicy{16}, error);
     REQUIRE(built.has_value());
     return *built;
 }
@@ -589,7 +595,7 @@ void test_upscale_factor_is_optional_numeric_and_validated() {
     input.images.push_back(RequestImageInput{"document", "current", 32, 32, bytes});
     input.upscale_factor = 1.5;
     std::string error;
-    auto built = build_request(input, SizePolicy{16, 1024 * 1024}, error);
+    auto built = build_request(input, SizePolicy{16}, error);
     REQUIRE(built.has_value());
     CHECK(error.empty());
     CHECK(on_the_wire(*built) == std::vector<std::string>({"image", "model", "upscale_factor"}));
@@ -601,17 +607,17 @@ void test_upscale_factor_is_optional_numeric_and_validated() {
                            std::numeric_limits<double>::quiet_NaN()}) {
         input.upscale_factor = invalid;
         error.clear();
-        CHECK(!build_request(input, SizePolicy{16, 1024 * 1024}, error).has_value());
+        CHECK(!build_request(input, SizePolicy{16}, error).has_value());
         CHECK(error.find("upscale_factor") != std::string::npos);
     }
     input.upscale_factor = 4.0;
     error.clear();
-    built = build_request(input, SizePolicy{16, 1024 * 1024}, error);
+    built = build_request(input, SizePolicy{16}, error);
     REQUIRE(built.has_value());
     CHECK_EQ(built->json_body()["upscale_factor"].get<double>(), 4.0);
     input.upscale_factor.reset();
     error.clear();
-    built = build_request(input, SizePolicy{16, 1024 * 1024}, error);
+    built = build_request(input, SizePolicy{16}, error);
     REQUIRE(built.has_value());
     CHECK(!built->json_body().contains("upscale_factor"));
 }
@@ -634,7 +640,7 @@ void test_upscale_accepts_native_odd_size_without_diffusion_defaults() {
     input.height = 89;
     input.images.push_back(RequestImageInput{"document", "current", 137, 89, bytes});
     std::string error;
-    const std::optional<BuiltRequest> request = build_request(input, SizePolicy{16, 1024 * 1024}, error);
+    const std::optional<BuiltRequest> request = build_request(input, SizePolicy{16}, error);
     REQUIRE(request.has_value());
     CHECK(error.empty());
     CHECK_EQ(request->path, std::string("/images/upscale"));

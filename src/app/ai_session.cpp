@@ -72,7 +72,6 @@ std::uint64_t take_seed(AiSession& session) {
 ai::RegionPolicy AiSession::table_region_policy() const {
     ai::RegionPolicy policy{};
     policy.size_multiple = roles.size_policy.multiple;
-    policy.max_area_px = roles.size_policy.max_area_px;
     policy.context_ratio = roles.context_policy.ratio;
     policy.min_context_px = roles.context_policy.min_px;
     return policy;
@@ -85,15 +84,6 @@ ai::RegionPolicy AiSession::region_policy(const ai::Recipe& recipe) const {
     }
     if (recipe.context_min_px.has_value()) {
         policy.min_context_px = *recipe.context_min_px;
-    }
-    // A model that states its own pixel ceiling overrides the table's, because the table's number is a
-    // stand-in for a server that says nothing: compiling to something smaller than the model that will
-    // answer can serve costs detail the answer never needed to lose.
-    if (registry != nullptr) {
-        const ai::ModelEntry* entry = registry->resolved_model(recipe.role);
-        if (entry != nullptr && entry->image_options.soft_pixel_cap > 0) {
-            policy.max_area_px = entry->image_options.soft_pixel_cap;
-        }
     }
     return policy;
 }

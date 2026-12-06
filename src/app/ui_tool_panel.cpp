@@ -96,9 +96,8 @@ void draw_ai_quote(const json& view, const ui_theme::Palette& colors) {
     if (view["quote"].is_object()) {
         const json& quote = view["quote"];
         ImGui::SameLine();
-        ImGui::TextDisabled("%d × %d%s", quote["size"][0].get<int>(),
-                            quote["size"][1].get<int>(),
-                            quote["resampled"].get<bool>() ? " rescaled" : "");
+        ImGui::TextDisabled("%d × %d", quote["size"][0].get<int>(),
+                            quote["size"][1].get<int>());
     }
     if (view["swap"].get<bool>()) {
         ImGui::SameLine();

@@ -385,7 +385,6 @@ nlohmann::json intent_json(AppState& state) {
     if (quote.has_value()) {
         quote_json = json{{"endpoint", quote->endpoint},
                           {"size", json::array({quote->size.w, quote->size.h})},
-                          {"resampled", quote->resampled},
                           {"steps", quote->steps.has_value() ? json(*quote->steps) : json(nullptr)}};
     }
     const std::optional<double> estimate = estimate_seconds(state, readiness.model, quote);

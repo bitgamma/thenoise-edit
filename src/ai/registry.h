@@ -17,7 +17,6 @@ namespace noise::ai {
 // refuses an odd one, so multiples are what make the crop you planned the crop you get.
 struct SizePolicy {
     int multiple = 16;
-    int max_area_px = 1024 * 1024;
 };
 
 // How much context a region grows by, from `roles.json`. A recipe may name its own; this is what a

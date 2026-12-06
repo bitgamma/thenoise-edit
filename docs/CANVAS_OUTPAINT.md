@@ -31,11 +31,12 @@ changes while the request runs, its response cannot replace the newer work. The 
 request does **not** use a second queue entry or a separate ESRGAN job. **The whole image
 is regenerated at the larger size**; unlike a conventional selection-scoped edit, the
 backend can alter details outside the selection. The panel makes this distinction explicit.
-The chosen document target can have any dimensions. Only the **model request** is rounded
-up to its output grid (normally 16 pixels per axis), and a correctly sized model answer
-is resampled to the exact chosen document size on landing. The rounded request, rather
-than the unsnapped target, must fit the edit model's published output pixel budget and
-4096-pixel axis ceiling. Some edit backends snap the answer to a coarser latent grid
+The chosen document target can have any dimensions up to the document pixel limit. Only the
+**model request** is rounded up to its output grid (normally 16 pixels per axis), and a
+correctly sized model answer is resampled to the exact chosen document size on landing. The
+request carries no ceiling of its own: how large an output the edit model serves is the
+server's decision, and an ask it will not take comes back as its own error. Some edit
+backends snap the answer to a coarser latent grid
 than the requested size (for example, 752x816 requested, 768x832 returned). Small
 snapping differences are accepted and resampled to the exact chosen document dimensions.
 Large unexpected size differences are refused without changing the document; the landing

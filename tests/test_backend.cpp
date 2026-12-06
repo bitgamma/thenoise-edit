@@ -117,7 +117,7 @@ BuiltRequest edits_request_for(const RecipeSet& recipes, const std::string& mode
     input.images.push_back(noise::ai::RequestImageInput{"document", "region", width, height, image});
     std::string error;
     const std::optional<BuiltRequest> built =
-        build_request(std::move(input), SizePolicy{16, 1024 * 1024}, error);
+        build_request(std::move(input), SizePolicy{16}, error);
     REQUIRE(built.has_value());
     return *built;
 }
@@ -145,7 +145,7 @@ BuiltRequest edits_request(const RecipeSet& recipes, int width = 64, int height 
     input.images.push_back(noise::ai::RequestImageInput{"document", "region", width, height, image});
     std::string error;
     const std::optional<BuiltRequest> built =
-        build_request(std::move(input), SizePolicy{16, 1024 * 1024}, error);
+        build_request(std::move(input), SizePolicy{16}, error);
     REQUIRE(built.has_value());
     return *built;
 }
@@ -298,7 +298,7 @@ void test_each_failure_the_server_gives_is_a_different_answer() {
         input.images.push_back(noise::ai::RequestImageInput{"document", "region", 64, 64, image});
         std::string build_error;
         const std::optional<BuiltRequest> built =
-            build_request(std::move(input), SizePolicy{16, 1024 * 1024}, build_error);
+            build_request(std::move(input), SizePolicy{16}, build_error);
         REQUIRE(built.has_value());
 
         AiError error;
@@ -349,7 +349,7 @@ void test_cancellation_and_unmatched_requests_are_honest() {
     input.images.push_back(noise::ai::RequestImageInput{"document", "region", 64, 64, image});
     std::string build_error;
     const std::optional<BuiltRequest> built =
-        build_request(std::move(input), SizePolicy{16, 1024 * 1024}, build_error);
+        build_request(std::move(input), SizePolicy{16}, build_error);
     REQUIRE(built.has_value());
 
     AiError error;
@@ -626,9 +626,8 @@ void test_the_latency_model_learns_only_from_real_runs() {
     CHECK_EQ(latency.entries()[0].samples, 2);
 }
 
-// Measured on the dev box with its resident edit model: a masked edit at the pixel ceiling (1920x1088,
-// 8 steps) took 71.1 s. A model that is not resident loads inside the request, which measured 72-198 s.
-constexpr double kMeasuredCeilingEditS = 71.1;
+// Measured on the dev box with its resident edit model: a masked edit at 1920x1088, 8 steps took 71.1 s.
+// A model that is not resident loads inside the request, which measured 72-198 s.
 constexpr double kMeasuredColdAskS = 71.1 + 198.0;
 
 // The size policy asks a region at its own size, so a new mark is a shape this box has never recorded -
@@ -638,15 +637,15 @@ void test_the_timeout_survives_a_shape_the_box_has_never_run() {
     // A slow enough shape that the scaled margin clears the floor and can be seen working.
     LatencyModel latency;
     latency.observe(kModel, Extent{1024, 1024}, 20, 240.0);
-    const Extent ceiling{1920, 1088};
+    const Extent unseen{1920, 1088};
 
     // The promise stays a measurement: nobody has run this shape here, so the panel says there is no
     // estimate rather than showing this number.
-    CHECK(!latency.predict(kModel, ceiling, 20).has_value());
+    CHECK(!latency.predict(kModel, unseen, 20).has_value());
 
     // The margin is per pixel per step of the model's own measured run: 240 s at 1.05 MP is 478 s at
     // 2.09 MP, and four times that is the wait the app will tolerate before calling the server dead.
-    CHECK_NEAR(latency.request_timeout_s(kModel, ceiling, 20, kRequestTimeoutFloorS), 1912.0, 5.0);
+    CHECK_NEAR(latency.request_timeout_s(kModel, unseen, 20, kRequestTimeoutFloorS), 1912.0, 5.0);
 
     // The shape that was measured keeps its own figure.
     CHECK_EQ(latency.request_timeout_s(kModel, Extent{1024, 1024}, 20, kRequestTimeoutFloorS), 4 * 240);
@@ -661,8 +660,8 @@ void test_the_timeout_survives_a_shape_the_box_has_never_run() {
     // With nothing measured at all the floor is the only ceiling there is, so it must cover a cold ask:
     // a model load and the largest edit the policy can ask for.
     LatencyModel cold;
-    CHECK(!cold.predict(kModel, ceiling, 20).has_value());
-    CHECK(cold.request_timeout_s(kModel, ceiling, 20, kRequestTimeoutFloorS) > kMeasuredColdAskS);
+    CHECK(!cold.predict(kModel, unseen, 20).has_value());
+    CHECK(cold.request_timeout_s(kModel, unseen, 20, kRequestTimeoutFloorS) > kMeasuredColdAskS);
 }
 
 }  // namespace

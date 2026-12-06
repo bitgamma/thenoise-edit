@@ -451,26 +451,10 @@ void register_document_commands(AppState& state, CommandTable& table) {
             return fail("image.upscale.defer", "target must be larger than the current image "
                          "and fit within the document pixel limit");
         }
-        if (width > ai::kMaxGeneratedDimensionPx ||
-            height > ai::kMaxGeneratedDimensionPx || multiple <= 0) {
-            return fail("image.upscale.defer", "target exceeds the edit model's maximum "
-                         "output dimensions");
+        if (multiple <= 0) {
+            return fail("image.upscale.defer", "the size policy carries no grid multiple to align to");
         }
         const Extent request_size = ai::edit_output_size(Extent{width, height}, multiple);
-        if (request_size.w > ai::kMaxGeneratedDimensionPx ||
-            request_size.h > ai::kMaxGeneratedDimensionPx) {
-            return fail("image.upscale.defer", "the output grid would exceed the edit model's "
-                         "maximum dimensions");
-        }
-        if (const ai::Recipe* edit = state.ai.recipes.find("inpaint-replace")) {
-            const int budget = state.ai.region_policy(*edit).max_area_px;
-            if (budget > 0 && static_cast<std::int64_t>(request_size.w) * request_size.h > budget) {
-                return fail("image.upscale.defer", "edit model allows " +
-                    std::to_string(budget) + " output pixels, but the " +
-                    std::to_string(request_size.w) + "x" + std::to_string(request_size.h) +
-                    " model request after grid alignment needs more");
-            }
-        }
         state.deferred_upscale = DeferredUpscale{source, Extent{width, height},
                                                   state.document_epoch};
         return command_ok(json{{"armed", true},

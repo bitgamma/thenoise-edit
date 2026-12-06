@@ -13,9 +13,6 @@ namespace noise::ai {
 
 namespace {
 
-// The one ceiling on a request dimension. It is a client-side guard for the "size rejected" failure
-// row: the engine snaps an odd size rather than refusing it, so the sizes worth stopping here are the
-// ones out of range, and a refusal that names the number is cheaper than a minute of GPU time.
 inline constexpr int kMaxSteps = 128;
 inline constexpr const char* kResponseFormat = "b64_json";
 const std::uint8_t kPngMagic[8] = {0x89, 'P', 'N', 'G', 0x0d, 0x0a, 0x1a, 0x0a};
@@ -243,13 +240,6 @@ std::optional<BuiltRequest> build_request(RequestInput input, const SizePolicy& 
     if (input.width <= 0 || input.height <= 0) {
         error = "recipe '" + recipe.id + "': size must be positive, got " +
                 size_field(input.width, input.height);
-        return std::nullopt;
-    }
-    if (recipe.endpoint != Endpoint::upscale &&
-        (input.width > kMaxGeneratedDimensionPx || input.height > kMaxGeneratedDimensionPx)) {
-        error = "recipe '" + recipe.id + "': size " + size_field(input.width, input.height) +
-                " exceeds the " + std::to_string(kMaxGeneratedDimensionPx) +
-                "px ceiling; compile a smaller region";
         return std::nullopt;
     }
     if (recipe.endpoint != Endpoint::upscale && size_policy.multiple > 1 &&
