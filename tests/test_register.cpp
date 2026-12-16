@@ -219,6 +219,17 @@ void test_a_reduced_analysis_plane_still_reports_full_size_pixels() {
     const double after = *alignment_disagreement(
         context, resample_lanczos3_affine(answer, got.alignment), full);
     CHECK(after < before / 2.0);
+
+    // A displacement in analysis pixels is only half the displacement the
+    // document needs. Scoring both without converting picks the wrong map.
+    const Alignment correct = inverse_of(applied);
+    Alignment half = correct;
+    half.shift_x /= 2;
+    half.shift_y /= 2;
+    const Alignment proposals[]{half, correct};
+    const auto landed = best_landing(context, answer, full, proposals);
+    CHECK_EQ(landed.alignment.shift_x, correct.shift_x);
+    CHECK_EQ(landed.alignment.shift_y, correct.shift_y);
 }
 
 // A measured map is only a claim per axis. Given a map whose x is wrong and whose y is right, the

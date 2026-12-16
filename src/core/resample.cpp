@@ -207,6 +207,40 @@ Image resample_lanczos3_affine(const Image& src, const Alignment& alignment) {
                        build_axis_affine(src.size().h, alignment.scale_y, alignment.shift_y));
 }
 
+bool sample_opaque_lanczos3(const Image& src, Vec2 point, std::uint8_t* out) {
+    constexpr int taps = 2 * kResampleRadiusPx;
+    const int left = static_cast<int>(std::floor(point.x)) - kResampleRadiusPx + 1;
+    const int top = static_cast<int>(std::floor(point.y)) - kResampleRadiusPx + 1;
+    if (!Rect{left, top, taps, taps}.inside(src.size())) {
+        return false;
+    }
+    double wx[taps];
+    for (int i = 0; i < taps; ++i) {
+        wx[i] = lanczos3(left + i - point.x);
+    }
+    double rgb[3]{};
+    double total = 0;
+    for (int j = 0; j < taps; ++j) {
+        const double wy = lanczos3(top + j - point.y);
+        const auto* p = src.at(left, top + j);
+        for (int i = 0; i < taps; ++i, p += kChannels) {
+            if (p[3] != 255) {
+                return false;
+            }
+            const double weight = wx[i] * wy;
+            total += weight;
+            for (int c = 0; c < 3; ++c) {
+                rgb[c] += weight * p[c];
+            }
+        }
+    }
+    for (int c = 0; c < 3; ++c) {
+        out[c] = byte_from_unit(rgb[c] / total);
+    }
+    out[3] = 255;
+    return true;
+}
+
 Mask resample_coverage_lanczos3(const Mask& src, Extent size) {
     if (!src.sized() || size.w <= 0 || size.h <= 0) {
         return Mask{};

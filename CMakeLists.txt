@@ -214,6 +214,7 @@ endif()
 add_library(noise_ai STATIC
     src/ai/colour_match.cpp
     src/ai/compose.cpp
+    src/ai/edge_alignment.cpp
     src/ai/http.cpp
     src/ai/profile.cpp
     src/ai/provider.cpp

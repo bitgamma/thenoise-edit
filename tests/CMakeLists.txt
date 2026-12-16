@@ -33,6 +33,7 @@ add_executable(test_blur test_blur.cpp)
 add_executable(test_resample test_resample.cpp)
 add_executable(test_register test_register.cpp)
 add_executable(test_compose test_compose.cpp)
+add_executable(test_integration test_integration.cpp)
 add_executable(test_roles test_roles.cpp)
 add_executable(test_recipes test_recipes.cpp)
 add_executable(test_provider test_provider.cpp)
@@ -435,10 +436,12 @@ endforeach()
 
 # The result compositor and the invariant it exists for: every byte outside the feathered mask is
 # the byte that was there, diffed over the whole image.
-target_link_libraries(test_compose PRIVATE noise_ai noise_core noise_dbg)
-target_include_directories(test_compose PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-target_compile_options(test_compose PRIVATE ${NOISE_TEST_CONVERSION_WARNINGS})
-add_test(NAME test_compose COMMAND test_compose)
+foreach(target test_compose test_integration)
+    target_link_libraries(${target} PRIVATE noise_ai noise_core noise_dbg)
+    target_include_directories(${target} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    target_compile_options(${target} PRIVATE ${NOISE_TEST_CONVERSION_WARNINGS})
+    add_test(NAME ${target} COMMAND ${target})
+endforeach()
 
 # The role table and resolution order: which model a command gets, and what it says when the answer is
 # none. The shipped `roles.json` is checked here, so its policy numbers - the ones every region compile

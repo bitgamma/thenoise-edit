@@ -32,6 +32,10 @@ Image resample_lanczos3(const Image& src, Extent size);
 // a softer filter is a visible cost on it.
 Image resample_lanczos3_affine(const Image& src, const Alignment& alignment);
 
+// For sparse residual shifts. Refuse a footprint crossing the image boundary
+// or transparency rather than pulling a new silhouette into the edit.
+bool sample_opaque_lanczos3(const Image& src, Vec2 point, std::uint8_t* out);
+
 // The filter's radius in source pixels at 1:1. A caller cropping a picture out of a bigger plane has to
 // leave this much margin - widened by the reduction factor - or the window runs off the data at the edge
 // of the crop and the border of the result is a lie about what was outside it.

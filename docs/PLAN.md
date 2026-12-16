@@ -8,6 +8,16 @@ upscaling are implemented; best-quality generative upscaling remains a separate 
 prior 2026-10-26 notes below remain historical.
 `AGENTS.md` is normative and outranks this file.
 
+## 2026-12-16 — Auto feather at a tight cut
+
+The same exterior error can accompany an edit right up to the selection or a replacement
+well inside it. In controlled photo replays, even a one-pixel feather weakened a small
+highlight, while a wide one helped a loose selection across bent window frames. The decision
+belongs in `ai/compose`, after correction and before the editable mask is made. Only the
+feather decision sees both sides of the cut; the selection still cannot vote on registration
+or colour. Preview and landing share that decision and already report the resulting radius.
+No new recipe, wire or document state is needed.
+
 ## 2026-12-06 — A real photograph refused its own map: the lattice, then the veto
 
 **Reported:** a seam still visible on a real photograph edited with the build that carries the

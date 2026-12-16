@@ -9,6 +9,7 @@
 
 #include "ai/colour_match.h"
 #include "ai/compose.h"
+#include "ai/edge_alignment.h"
 #include "ai/region.h"
 #include "core/mask.h"
 #include "core/maskops.h"
@@ -757,9 +758,7 @@ void test_the_drift_on_the_band_is_taken_back_off_the_whole_answer() {
     Mask reach(size);
     reach.op(subject, MaskOp::replace);
 
-    // The answer came back a fifth darker, everywhere - the band as much as the subject. A proportional
-    // loss is what an edit does to a frame, and it is deliberately *not* the shape the correction models
-    // (a shift in Lab), so this measures how much drift comes back rather than inverting the arithmetic.
+    // The answer came back a fifth darker, everywhere - the band as much as the subject.
     const auto darker = [](std::uint8_t value) {
         return static_cast<std::uint8_t>(static_cast<int>(value) * 4 / 5);
     };
@@ -800,10 +799,7 @@ void test_the_drift_on_the_band_is_taken_back_off_the_whole_answer() {
     // Most of the drift is gone where it can be checked...
     CHECK(after[0] < before[0] / 4.0);
     // ...and a good deal of it is gone where it cannot be checked, which is the entire reason to measure
-    // it on the band: the subject has no reference and inherits the correction the band paid for. Not the
-    // whole of it - a proportional loss is a bigger shift in Lab at L 90 than at L 30, and the band never
-    // held a tone that bright, so claiming a quarter here would be claiming the correction knows the
-    // subject's colour. It does not, and must not pretend to.
+    // it on the band: the subject has no reference and inherits the correction the band paid for.
     CHECK(after[1] < before[1] / 2.0);
 }
 
@@ -1095,9 +1091,25 @@ void test_an_answer_that_already_agrees_is_left_alone() {
     CHECK(report.alignment_note.find("refused") != std::string::npos);
 }
 
+void test_ambiguous_stripes_do_not_move_the_edge() {
+    // Strong edges, but neither a unique phase nor any vertical information.
+    Image scene = Image::filled(kCanvas, 0, 0, 0, 255);
+    for (int y = 0; y < kHeight; ++y) {
+        for (int x = 0; x < kWidth; ++x) {
+            std::memset(scene.at(x, y), x % 4 < 2 ? 40 : 200, 3);
+        }
+    }
+    const Mask mask = blob(kCanvas, {80, 60, 160, 120});
+    Image answer = resample_lanczos3_affine(scene, Alignment{1, 1, 2, 0});
+    const auto before = answer;
+    ai::align_edge(answer, scene, mask);
+    CHECK_EQ(std::memcmp(answer.data(), before.data(), answer.bytes()), 0);
+}
+
 }  // namespace
 
 int main() {
+    test_ambiguous_stripes_do_not_move_the_edge();
     test_the_fixture_describes_the_case();
     test_every_byte_outside_the_feather_is_the_byte_that_was_there();
     test_a_drifted_answer_is_landed_back_on_the_surround();
