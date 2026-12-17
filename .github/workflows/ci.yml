@@ -12,7 +12,7 @@ on:
 
 jobs:
   linux:
-    runs-on: ubuntu-latest
+    runs-on: ${{ inputs.version && 'ubuntu-22.04' || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -32,7 +32,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: build/_deps
-          key: deps-${{ runner.os }}-${{ hashFiles('CMakeLists.txt') }}
+          key: deps-${{ runner.os }}-${{ inputs.version && 'release' || 'debug' }}-${{ hashFiles('CMakeLists.txt') }}
 
       - name: configure
         run: cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=${{ inputs.version && 'Release' || 'Debug' }}
@@ -52,18 +52,13 @@ jobs:
         if: inputs.version
         env:
           VERSION: ${{ inputs.version }}
-        run: |
-          cmake --install build --prefix dist-linux
-          cp LICENSE dist-linux/
-          echo "$VERSION" > dist-linux/VERSION
-          test -x dist-linux/bin/noise-edit
-          tar -czf "thenoise-edit-v$VERSION-linux-x64.tar.gz" -C dist-linux .
+        run: bash packaging/appimage.sh
 
       - uses: actions/upload-artifact@v4
         if: inputs.version
         with:
-          name: thenoise-edit-v${{ inputs.version }}-linux-x64
-          path: thenoise-edit-v${{ inputs.version }}-linux-x64.tar.gz
+          name: thenoise-edit-v${{ inputs.version }}-linux-x86_64
+          path: thenoise-edit-v${{ inputs.version }}-linux-x86_64.AppImage
           if-no-files-found: error
 
   windows:

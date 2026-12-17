@@ -40,8 +40,41 @@ jobs:
     with:
       version: ${{ needs.prepare.outputs.version }}
 
-  publish:
+  smoke:
     needs: [prepare, build]
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ['ubuntu:24.04', 'ubuntu:26.04', 'debian:13', 'fedora:44', 'fedora:45']
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: thenoise-edit-v${{ env.VERSION }}-linux-x86_64
+
+      - name: Check packaged editor without FUSE
+        run: |
+          file="thenoise-edit-v$VERSION-linux-x86_64.AppImage"
+          chmod +x "$file"
+          docker run --rm -v "$PWD/$file:/editor:ro" -e VERSION ${{ matrix.image }} bash -euc '
+            if command -v apt-get >/dev/null; then
+              apt-get update
+              apt-get install -y --no-install-recommends libgtk-3-0t64 libgl1 libxcursor1 libxi6
+            else
+              dnf install -y gtk3 libglvnd-glx libXcursor libXi
+            fi
+            cd /tmp
+            /editor --appimage-extract >/dev/null
+            test "$(cat squashfs-root/VERSION)" = "$VERSION"
+            test -s squashfs-root/usr/share/thenoise-edit/fonts/NotoSans-Regular.ttf
+            output=$(/editor --appimage-extract-and-run --help)
+            grep -F "usage: noise-edit" <<< "$output"
+          '
+
+  publish:
+    needs: [prepare, build, smoke]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -59,7 +92,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cd release
-          linux="thenoise-edit-v$VERSION-linux-x64.tar.gz"
+          linux="thenoise-edit-v$VERSION-linux-x86_64.AppImage"
           windows="thenoise-edit-v$VERSION-windows-x64.zip"
 
           test -s "$linux"
