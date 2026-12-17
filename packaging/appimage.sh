@@ -15,11 +15,9 @@ PY
 
 tag=1-alpha-20251107-1
 asset=linuxdeploy-x86_64.AppImage
-metadata=$(curl -fsSL --retry 3 "https://api.github.com/repos/linuxdeploy/linuxdeploy/releases/tags/$tag")
-digest=$(jq -er --arg name "$asset" '.assets[] | select(.name == $name) | .digest' <<< "$metadata")
-[[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+sha256=c20cd71e3a4e3b80c3483cef793cda3f4e990aca14014d23c544ca3ce1270b4d
 curl -fL --retry 3 "https://github.com/linuxdeploy/linuxdeploy/releases/download/$tag/$asset" -o "$asset"
-echo "${digest#sha256:}  $asset" | sha256sum --check
+echo "$sha256  $asset" | sha256sum --check
 chmod +x "$asset"
 
 export ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1
