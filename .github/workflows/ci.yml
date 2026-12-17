@@ -12,7 +12,7 @@ on:
 
 jobs:
   linux:
-    runs-on: ${{ inputs.version && 'ubuntu-22.04' || 'ubuntu-latest' }}
+    runs-on: ${{ inputs.version && 'ubuntu-24.04' || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
 
