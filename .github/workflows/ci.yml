@@ -4,10 +4,15 @@ name: ci
 on:
   push:
   pull_request:
+  workflow_call:
+    inputs:
+      version:
+        required: true
+        type: string
 
 jobs:
   linux:
-    runs-on: ubuntu-latest
+    runs-on: ${{ inputs.version && 'ubuntu-22.04' || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -27,10 +32,10 @@ jobs:
         uses: actions/cache@v4
         with:
           path: build/_deps
-          key: deps-${{ runner.os }}-${{ hashFiles('CMakeLists.txt') }}
+          key: deps-${{ runner.os }}-${{ inputs.version && 'release' || 'debug' }}-${{ hashFiles('CMakeLists.txt') }}
 
       - name: configure
-        run: cmake -B build -G Ninja
+        run: cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=${{ inputs.version && 'Release' || 'Debug' }}
 
       - name: build
         run: cmake --build build
@@ -42,6 +47,19 @@ jobs:
       # A golden that matches once but not twice is nondeterminism, not a test.
       - name: test again (capture stability)
         run: xvfb-run -a ctest --test-dir build -R 'test_view_golden' --output-on-failure
+
+      - name: package Linux
+        if: inputs.version
+        env:
+          VERSION: ${{ inputs.version }}
+        run: bash packaging/appimage.sh
+
+      - uses: actions/upload-artifact@v4
+        if: inputs.version
+        with:
+          name: thenoise-edit-v${{ inputs.version }}-linux-x86_64
+          path: thenoise-edit-v${{ inputs.version }}-linux-x86_64.AppImage
+          if-no-files-found: error
 
   windows:
     runs-on: windows-2022
@@ -85,7 +103,26 @@ jobs:
       - name: install
         run: cmake --install build-windows --config Release --prefix dist-windows
 
+      - name: package Windows
+        if: inputs.version
+        shell: pwsh
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          Copy-Item LICENSE dist-windows/
+          Set-Content dist-windows/VERSION $env:VERSION -Encoding ascii
+          if (!(Test-Path dist-windows/bin/noise-edit.exe)) { throw "Missing noise-edit.exe" }
+          Compress-Archive dist-windows/* "thenoise-edit-v$env:VERSION-windows-x64.zip"
+
       - uses: actions/upload-artifact@v4
+        if: inputs.version
+        with:
+          name: thenoise-edit-v${{ inputs.version }}-windows-x64
+          path: thenoise-edit-v${{ inputs.version }}-windows-x64.zip
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v4
+        if: ${{ !inputs.version }}
         with:
           name: thenoise-edit-windows-x64
           path: dist-windows/

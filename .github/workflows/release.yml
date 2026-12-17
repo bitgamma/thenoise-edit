@@ -1,0 +1,106 @@
+# SPDX-License-Identifier: Apache-2.0
+name: Release
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Read and validate version
+        id: version
+        run: |
+          version=$(jq -er '."version-string"' vcpkg.json)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || {
+            echo "::error::Invalid version: $version"
+            exit 1
+          }
+          tags=$(git ls-remote --tags origin "refs/tags/v$version")
+          if [[ -n "$tags" ]]; then
+            echo "::error::Tag v$version already exists. Update vcpkg.json first."
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: prepare
+    uses: ./.github/workflows/ci.yml
+    with:
+      version: ${{ needs.prepare.outputs.version }}
+
+  smoke:
+    needs: [prepare, build]
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ['ubuntu:24.04', 'ubuntu:26.04', 'debian:13', 'fedora:44', 'fedora:45']
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: thenoise-edit-v${{ env.VERSION }}-linux-x86_64
+
+      - name: Check packaged editor without FUSE
+        run: |
+          file="thenoise-edit-v$VERSION-linux-x86_64.AppImage"
+          chmod +x "$file"
+          docker run --rm -v "$PWD/$file:/editor:ro" -e VERSION ${{ matrix.image }} bash -euc '
+            if command -v apt-get >/dev/null; then
+              apt-get update
+              apt-get install -y --no-install-recommends libgtk-3-0t64 libgl1 libxcursor1 libxi6
+            else
+              dnf install -y gtk3 libglvnd-glx libXcursor libXi
+            fi
+            cd /tmp
+            /editor --appimage-extract >/dev/null
+            test "$(cat squashfs-root/VERSION)" = "$VERSION"
+            test -s squashfs-root/usr/share/thenoise-edit/fonts/NotoSans-Regular.ttf
+            output=$(/editor --appimage-extract-and-run --help)
+            grep -F "usage: noise-edit" <<< "$output"
+          '
+
+  publish:
+    needs: [prepare, build, smoke]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: thenoise-edit-v${{ needs.prepare.outputs.version }}-*
+          merge-multiple: true
+          path: release
+
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd release
+          linux="thenoise-edit-v$VERSION-linux-x86_64.AppImage"
+          windows="thenoise-edit-v$VERSION-windows-x64.zip"
+
+          test -s "$linux"
+          test -s "$windows"
+
+          gh release create "v$VERSION" \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "TheNoise Edit v$VERSION" \
+            --generate-notes \
+            "$linux" "$windows"
