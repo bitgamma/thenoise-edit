@@ -61,9 +61,9 @@ jobs:
           docker run --rm -v "$PWD/$file:/editor:ro" -e VERSION ${{ matrix.image }} bash -euc '
             if command -v apt-get >/dev/null; then
               apt-get update
-              apt-get install -y --no-install-recommends libgtk-3-0t64 libgl1 libxcursor1 libxi6
+              apt-get install -y --no-install-recommends libgtk-3-0t64 libgl1 libopengl0 libxcursor1 libxi6
             else
-              dnf install -y gtk3 libglvnd-glx libXcursor libXi
+              dnf install -y gtk3 libglvnd-glx libglvnd-opengl libXcursor libXi
             fi
             cd /tmp
             /editor --appimage-extract >/dev/null
