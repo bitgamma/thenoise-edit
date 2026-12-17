@@ -151,11 +151,13 @@ PlaneShifts cell_shift_sums(const Frame& context, const Frame& answer,
     std::vector<Reim> weighted_context_fft(samples);
     std::vector<Reim> product(samples);
 
-    auto load = [&](auto value) {
+    auto load = [&](int margin, auto value) {
         std::fill(source.begin(), source.end(), Reim{0.0f, 0.0f});
-        for (int y = 0; y < ch; ++y) {
-            for (int x = 0; x < cw; ++x) {
-                source[at(x, y, sums.pad_w)] = {static_cast<float>(value(x, y)), 0.0f};
+        for (int y = -margin; y < ch + margin; ++y) {
+            for (int x = -margin; x < cw + margin; ++x) {
+                const int u = x < 0 ? x + sums.pad_w : x;
+                const int v = y < 0 ? y + sums.pad_h : y;
+                source[at(u, v, sums.pad_w)] = {static_cast<float>(value(x, y)), 0.0f};
             }
         }
         fft2(source, sums.pad_w, sums.pad_h, false);
@@ -174,24 +176,25 @@ PlaneShifts cell_shift_sums(const Frame& context, const Frame& answer,
         }
     };
 
-    load([&](int x, int y) {
+    load(0, [&](int x, int y) {
         return context.weight[at(x0 + x, y0 + y, context.w)] * taper[at(x, y, cw)];
     });
     weight_fft = source;
-    load([&](int x, int y) {
+    load(0, [&](int x, int y) {
         const std::size_t i = at(x0 + x, y0 + y, context.w);
         return context.weight[i] * taper[at(x, y, cw)] * context.luma[i];
     });
     weighted_context_fft = source;
-    load([&](int x, int y) {
-        const std::size_t i = at(x0 + x, y0 + y, answer.w);
-        return answer.luma[i] * context.weight[i] * taper[at(x, y, cw)];
+    // w(p) is already in both fixed transforms. Moving a second copy of
+    // the mask and taper with the answer correlates the windows themselves.
+    // The cell inset guarantees real answer samples throughout this halo.
+    load(span, [&](int x, int y) {
+        return answer.luma[at(x0 + x, y0 + y, answer.w)];
     });
     write(weight_fft, sums.lock);
     write(weighted_context_fft, sums.match);
-    load([&](int x, int y) {
-        const std::size_t i = at(x0 + x, y0 + y, answer.w);
-        const double v = answer.luma[i] * context.weight[i] * taper[at(x, y, cw)];
+    load(span, [&](int x, int y) {
+        const double v = answer.luma[at(x0 + x, y0 + y, answer.w)];
         return v * v;
     });
     write(weight_fft, sums.energy);
@@ -228,6 +231,8 @@ AnalysisPlane analysis_plane(const Image& context, const Image& answer, const Ma
 struct CellPeak {
     double dx = 0.0;
     double dy = 0.0;
+    double cx = 0.0;
+    double cy = 0.0;
     double score = 0.0;
 };
 
@@ -237,6 +242,8 @@ struct CellPeak {
 CellPeak cell_peak(const Frame& context, const Frame& answer, const std::vector<float>& taper,
                    int x0, int y0, int cw, int ch, int span) {
     double mass = 0.0;
+    double moment_x = 0.0;
+    double moment_y = 0.0;
     double signal = 0.0;
     double energy = 0.0;
     for (int y = 0; y < ch; ++y) {
@@ -245,6 +252,8 @@ CellPeak cell_peak(const Frame& context, const Frame& answer, const std::vector<
             const double w = context.weight[i] * taper[at(x, y, cw)];
             const double s = context.luma[i];
             mass += w;
+            moment_x += w * x;
+            moment_y += w * y;
             signal += w * s;
             energy += w * s * s;
         }
@@ -318,6 +327,10 @@ CellPeak cell_peak(const Frame& context, const Frame& answer, const std::vector<
     CellPeak peak;
     peak.dx = static_cast<double>(best_x - span) + sub_x;
     peak.dy = static_cast<double>(best_y - span) + sub_y;
+    // The fixed weights locate the measurement, not the lattice centre.
+    // In a narrow surround even the centre can be inside the edit.
+    peak.cx = x0 + moment_x / mass;
+    peak.cy = y0 + moment_y / mass;
     peak.score = best;
     return peak;
 }
@@ -588,7 +601,8 @@ AlignmentMeasurement measure_alignment(const Image& context, const Image& answer
         if (peak.score < kAlignmentMinCellScore) {
             continue;
         }
-        placed.push_back(Vote{u_x, u_y, peak.dx, peak.dy, place.quality * peak.score});
+        placed.push_back(Vote{peak.cx - centre_x, peak.cy - centre_y, peak.dx, peak.dy,
+                              place.quality * peak.score});
     }
 
     result.cells_used = static_cast<int>(placed.size());
@@ -655,7 +669,22 @@ Landing best_landing(const Image& context, const Image& answer, const Mask& lock
             if (alignment_is_identity(candidate)) {
                 continue;
             }
-            const Image landed = resample_lanczos3_affine(analysis.answer, candidate);
+            Alignment scoring = candidate;
+            scoring.shift_x *= analysis.scale;
+            scoring.shift_y *= analysis.scale;
+            // A narrow strip can leave almost no lever arm for one axis.
+            // Never extrapolate its slope past the displacement searched
+            // for at the frame edge, even if it fits that strip perfectly.
+            const auto supported = [](int length, double scale, double shift) {
+                const double half = length / 2.0;
+                return scale > 0 && std::abs(scale - 1) * half + std::abs(shift) <=
+                       search_span(half, 0);
+            };
+            if (!supported(analysis.answer.size().w, scoring.scale_x, scoring.shift_x) ||
+                !supported(analysis.answer.size().h, scoring.scale_y, scoring.shift_y)) {
+                continue;
+            }
+            const Image landed = resample_lanczos3_affine(analysis.answer, scoring);
             const double score =
                 alignment_disagreement(analysis.context, landed, analysis.locked).value_or(0.0);
             if (score < best_score) {

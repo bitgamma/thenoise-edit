@@ -2,6 +2,7 @@
 #include "ai/compose.h"
 
 #include "ai/colour_match.h"
+#include "ai/edge_alignment.h"
 #include "core/blur.h"
 #include "core/register.h"
 #include "core/resample.h"
@@ -12,6 +13,7 @@
 #include <cstdio>
 #include <cstring>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace noise::ai {
@@ -57,25 +59,87 @@ LockBand lock_band(Rect crop, Extent canvas, int px) {
 // The feather is computed over the crop and not the canvas because the selection cannot reach past
 // the crop - the plan grew the crop around its bounds - so a crop-sized blur sees exactly the same
 // coverage and costs the crop.
-Mask paste_coverage(const Mask& coverage, const Image& reference, Rect crop,
+Mask paste_coverage(const Mask& selection, const Image& reference, Rect crop,
                     int feather_px, int lock_band_px) {
-    Mask soft = feathered_mask(coverage.region(crop), feather_px);
-    std::vector<std::uint8_t> plane = soft.plane();
+    Mask soft = feathered_mask(selection, feather_px);
     const LockBand band = lock_band(crop, reference.size(), lock_band_px);
     for (int y = 0; y < crop.h; ++y) {
+        auto row = soft.row(y);
         for (int x = 0; x < crop.w; ++x) {
-            const std::size_t at = static_cast<std::size_t>(y) * static_cast<std::size_t>(crop.w) +
-                                   static_cast<std::size_t>(x);
+            auto& value = row[static_cast<std::size_t>(x)];
             const int px = crop.x + x;
             const int py = crop.y + y;
             if (band.holds(px, py, crop)) {
-                plane[at] = kMaskOut;
+                value = kMaskOut;
             } else if (reference.at(px, py)[3] == 0) {
-                plane[at] = std::max(plane[at], coverage.coverage(px, py));
+                value = std::max(value, selection.coverage(x, y));
             }
         }
     }
-    return Mask::from_plane(Extent{crop.w, crop.h}, plane).value();
+    return soft;
+}
+
+int difference_at(const Image& patch, const Image& context, int x, int y) {
+    const auto* a = patch.at(x, y);
+    const auto* b = context.at(x, y);
+    return std::max({std::abs(a[0] - b[0]), std::abs(a[1] - b[1]), std::abs(a[2] - b[2])});
+}
+
+int edge_feather(const Image& patch, const Image& context, const Mask& selection,
+                 const Mask& soft, int radius) {
+    constexpr int kMinFringe = 64;
+    constexpr double kNearMatch = 3;
+    constexpr double kDominance = 2;
+    constexpr int kNeighbours[][2]{{-1, 0}, {1, 0}, {0, -1}, {0, 1}};
+    int edges = 0, tight = 0;
+    double inside = 0, outside = 0;
+    int count = 0;
+    double error = 0;
+    for (int y = 0; y < patch.size().h; ++y) {
+        for (int x = 0; x < patch.size().w; ++x) {
+            if (!soft.coverage(x, y)) {
+                continue;
+            }
+            if (patch.at(x, y)[3] != 255 || context.at(x, y)[3] != 255) {
+                return radius;
+            }
+            if (selection.coverage(x, y)) {
+                continue;
+            }
+            ++count;
+            const double difference = difference_at(patch, context, x, y);
+            error += difference;
+            // Compare changes *across* the cut. A replacement set back from
+            // it is not evidence for a hard edge, even within the blur radius.
+            for (const auto& [dx, dy] : kNeighbours) {
+                const int u = x + dx, v = y + dy;
+                const int selected = selection.coverage(u, v);
+                if (!selected || !soft.coverage(u, v)) {
+                    continue;
+                }
+                const int change = difference_at(patch, context, u, v);
+                ++edges;
+                inside += change;
+                outside += difference;
+                const double visible = double(change * selected) / kMaskIn;
+                tight += visible > kDominance * std::max(kNearMatch, difference);
+            }
+        }
+    }
+    // A pin-sized edit may not have 64 fringe pixels even with ample context.
+    // Require a matching fringe at least as large as the edit in that case.
+    const bool near = error <= kNearMatch * count;
+    if (count == 0 || (count < kMinFringe &&
+                       (!near || static_cast<std::size_t>(count) < selection.covered()))) {
+        return radius;
+    }
+    // A large change confined to the inside is evidence of a tight edit.
+    // Conversely, don't import a repainted neighbour across a matching cut.
+    if (error == 0 || tight > edges / 2 ||
+        (inside <= kNearMatch * edges && outside > kDominance * kNearMatch * edges)) {
+        return 0;
+    }
+    return near ? 1 : radius;
 }
 
 // The same coverage in document pixels, which is what `restrict_to` indexes.
@@ -90,7 +154,7 @@ Mask in_document(const Mask& crop_coverage, Extent canvas, Rect crop) {
                                        static_cast<std::size_t>(canvas.w)) +
                                       static_cast<std::size_t>(crop.x)));
     }
-    return Mask::from_plane(canvas, plane).value();
+    return Mask::from_plane(canvas, std::move(plane)).value();
 }
 
 }  // namespace
@@ -166,9 +230,8 @@ ComposeReport compose_impl(Image& target, Mask* layer_mask, const Image& referen
     // the answer lands on the layer it came from, which is no longer what happens.
     const Image original = target.region(crop);
     const Image context = reference.region(crop);
-    const Mask crop_mask =
-        paste_coverage(coverage, reference, crop, report.feather_px,
-                       policy.lock_band_px);
+    const Mask selection = coverage.region(crop);
+    Mask crop_mask = paste_coverage(selection, reference, crop, report.feather_px, policy.lock_band_px);
 
     Image patch = resample_lanczos3(result, Extent{crop.w, crop.h});
 
@@ -177,8 +240,16 @@ ComposeReport compose_impl(Image& target, Mask* layer_mask, const Image& referen
     // the model was asked to change carries no weight because it changed there on purpose. Landing by
     // a map that does not hold is worse than not landing by one, so the map has to beat doing nothing
     // on the very pixels it was measured on.
+    // Feather and crop locks may reduce coverage *inside* the edit. That
+    // doesn't turn a pixel sent for replacement into registration evidence.
     Mask locked = crop_mask;
-    locked.invert();
+    for (int y = 0; y < crop.h; ++y) {
+        auto row = locked.row(y);
+        const auto selected = selection.row(y);
+        for (std::size_t x = 0; x < row.size(); ++x) {
+            row[x] = selected[x] ? kMaskOut : static_cast<std::uint8_t>(kMaskIn - row[x]);
+        }
+    }
     const AlignmentMeasurement fit = measure_alignment(context, patch, locked);
     report.alignment_scatter_px = fit.scatter_px;
     report.alignment_cells_used = fit.cells_used;
@@ -219,7 +290,25 @@ ComposeReport compose_impl(Image& target, Mask* layer_mask, const Image& referen
         }
     }
 
-    report.colour_corrected = policy.colour_match && colour_match_drift(patch, context, crop_mask);
+    if (policy.colour_match) {
+        locked.invert();
+        report.colour_corrected = colour_match_drift(patch, context, locked);
+    }
+
+    if (crop.w >= kAlignmentMinFramePx && crop.h >= kAlignmentMinFramePx &&
+        report.surround_disagreement_px >= kAlignmentMinSurroundPx) {
+        const int supported = align_edge(patch, context, selection);
+        if (supported) {
+            report.alignment_note += "; residual edge shifts at " + std::to_string(supported) + " places";
+        }
+    }
+    if (!policy.feather_px) {
+        const int radius = edge_feather(patch, context, selection, crop_mask, report.feather_px);
+        if (radius != report.feather_px) {
+            report.feather_px = radius;
+            crop_mask = paste_coverage(selection, reference, crop, radius, policy.lock_band_px);
+        }
+    }
 
     report.coverage = in_document(crop_mask, target.size(), crop);
     target.blit(patch, crop.x, crop.y);

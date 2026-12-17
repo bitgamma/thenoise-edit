@@ -16,8 +16,8 @@ namespace noise::ai {
 // until recipes are loaded this is where they exist, and it stays the fallback rather than a second
 // copy of them.
 struct CompositePolicy {
-    // `nullopt` is the recipe's word `auto`: the radius comes from the mask's own shape, see
-    // `auto_feather_radius`. A number is what the recipe insisted on, and 0 is a hard edge.
+    // `nullopt` is `auto`: start with the mask's thickness, narrow only on
+    // evidence at the cut. An explicit radius (including 0) is exact.
     std::optional<int> feather_px;
     // On for remove and heal, where the patch has to go on being the surface around it; off for
     // reimagine, where the whole frame is allowed to come back a different colour.
@@ -30,8 +30,7 @@ struct CompositePolicy {
 
 inline constexpr CompositePolicy kCompositePolicy{std::nullopt, true, 6};
 
-// The feather range, from `gauss(feather 2-8 px)`: below 2 px a hard mask edge still reads as a cut
-// at any zoom worth looking at, above 8 the transition costs more of the feature than it hides.
+// Fallback range when the exterior cannot justify a narrower transition.
 inline constexpr int kAutoFeatherMinPx = 2;
 inline constexpr int kAutoFeatherMaxPx = 8;
 
@@ -55,7 +54,7 @@ inline constexpr int kAutoFeatherThicknessDivisor = 8;
 // feather is relative to the feature, the more of the feature the paste throws away.
 double mean_thickness_px(const Mask& coverage);
 
-// The radius an auto policy uses: `mean_thickness_px / kAutoFeatherThicknessDivisor` kept inside
+// The starting radius for auto: `mean_thickness_px / kAutoFeatherThicknessDivisor` kept inside
 // `kAutoFeatherMinPx .. kAutoFeatherMaxPx`.
 int auto_feather_radius(const Mask& coverage);
 
@@ -97,14 +96,15 @@ struct ComposeReport {
     double surround_disagreement_px = 0.0;
     double surround_disagreement_landed_px = 0.0;
 
-    // The coverage that was pasted, in document pixels: feathered, cut by the lock band and multiplied
-    // cut by the lock band. Every byte of `target` outside it is the byte that was there.
+    // Effective document coverage, including feather and lock band. Editable
+    // results keep hidden pixels behind this mask; a flat paste never writes there.
     Mask coverage{};
     std::size_t pixels_changed = 0;
 };
 
 // Lands an answer in `target`, inside `plan.crop`, and measures its colour drift against `reference`:
-// resample to the crop, land by the measured global map where one holds, colour match to the ring,
+// resample to the crop, land by the measured global map where one holds, match drift and check
+// for supported residual shifts at the boundary, then
 // `out = orig*(1-m) + result*m` with `m` the feathered `coverage`, cut by the lock band.
 //
 // The blend is `restrict_to`, so it is the same premultiplied mix a brush write goes through and

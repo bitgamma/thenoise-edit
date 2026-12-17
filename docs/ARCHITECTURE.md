@@ -166,7 +166,9 @@ src/
     register.{h,cpp}   measuring that `Alignment`: a global scale moves a cell of the picture by an
                        amount proportional to its distance from the centre, so the map is recoverable
                        from the best shift of each of a lattice of tapered cells - weighted normalised
-                       correlation by FFT, then a straight-line fit per axis, offered twice: through every
+                       correlation by FFT (the taper and lock weight stay on the fixed side; the
+                       moving side includes the search halo). The moment arm is the centroid of the
+                       fixed weights. A straight-line fit per axis is offered twice: through every
                        kept cell, and through the cells left after those refusing the first are dropped.
                        The lattice is anchored at the outermost position legal on both ends, because those
                        extremes are a scale's lever arm, and the plane is bucketed so one place per bucket
@@ -179,8 +181,8 @@ src/
                        instead of inventing one, and a model with more degrees of freedom than four can
                        make an answer that is simply wrong appear to fit.
                        `alignment_disagreement` is the yardstick, and `best_landing` uses it to choose
-                       among every map offered, whole or one axis at a time, against doing nothing - a
-                       direction
+                       among supported maps, whole or one axis at a time, against doing nothing.
+                       Shifts are scored in analysis pixels but returned in document pixels. A direction
                        the locked surround gives no evidence about must not move the document just
                        because a number came out of it.
     heal.{h,cpp}       (planned, M5) Telea / Chan fusion inpainting, local and offline: the half of the
@@ -363,9 +365,9 @@ src/
                        images now - and the `ComposeReport` whose effective coverage is what pixel-lock
                        is asserted against, and which now carries the map, its scatter, its cell count
                        and the surround's disagreement before and after it
-    colour_match.{h,cpp} the drift the model put on the context band, paired pixel against pixel with
-                       the document, taken back off the whole answer (spread included, clamped) — never a
-                       transfer of the surrounding colours onto the new content
+    colour_match.{h,cpp} robust paired tone, colour and detail correction learned on the context band
+    edge_alignment.{h,cpp} small residual shifts at the edit boundary, accepted only where neighbouring
+                       measurements agree and the interpolated result improves the exterior
     queue.{h,cpp}      jobs: one worker (the box holds one image model resident), cancellation that
                        never discards an answer that arrived, and in-memory: answer PNGs are per-run
                        scratch, nothing is read back at startup, so a re-ask is a second request
@@ -1238,7 +1240,8 @@ badge: the server is user-controlled by definition, wherever it lives.
 ### The Result Compositor
 
 Always runs; this is what makes instruction editing usable at all. Built as `ai/compose` +
-`ai/colour_match`, over `core/resample` and `core/blur`; asserted by `test_compose`.
+`ai/colour_match` + `ai/edge_alignment`, over `core/register`, `core/resample` and `core/blur`;
+asserted by `test_compose` and `test_integration`.
 
 **An option nobody passes is not an option that was declined.** `feather`, `colour_match` and `lock_band`
 reach the compositor through `CompositePolicy`, whose values come from the recipe, and the wire
@@ -1252,10 +1255,12 @@ in `PLAN.md` about a flat fixture being a degenerate input for a colour operatio
 
 `colour_match_drift` answers one question: *by how much did the model change the pixels it was not asked
 to change?* The region compiler grows the box by a band of context, the answer contains that band, and the
-document holds the same pixels, so the band is paired pixel against pixel and the mean Lab difference over
-it is the drift. That difference is subtracted from every pixel of the answer — including inside the
-replacement area, which has no reference of its own and inherits the correction the band paid for. Spread
-is matched from the same paired band, clamped to `kMaxDeviationRatio`.
+document holds the same pixels. On paired pixels outside both the selection and the initial paste,
+fit the RGB difference as an offset, gain and smooth spatial ramp per channel. A bounded high-pass
+term is eligible only on correlated texture. Outliers lose weight on successive fits; a separate
+half of the samples must show a benefit over doing nothing. The replacement inherits the correction
+but never contributes to it. The [integration probe](probes/2026-12-16-edit-integration.md) compares
+this to the previous Lab mean and spread estimator.
 
 It used to be defined the other way round (`colour_match_ring`): the patch was pulled onto the Lab mean and
 σ of the ring outside the mask. For a hole that is arguable; for anything else it is a defect with a name —
@@ -1273,22 +1278,28 @@ the paired one needs its own live measurement before the probe says anything abo
                 alpha, support widened when shrinking so no source pixel is dropped (core/resample).
                 Premultiplied because the coverage edge is the feather, and a straight-alpha average
                 drags a transparent edge's colour into a visible pixel.
-2. COLOURMATCH  measure the drift the model put on the context band and take it off the whole answer
-                (on for remove/heal, off for reimagine). The band is paired, not two populations: a
-                pixel of the **reference** where the effective coverage does not reach, with alpha there,
-                is compared with the *same pixel* of the returned image. Drift = mean(returned) − mean(reference)
-                in Lab, subtracted from every pixel of the answer; the spread ratio comes from the same
-                paired band, floored (kMinLabDeviation) so a flat band does not flatten the answer and capped
-                (kMaxDeviationRatio) so a palette change — the edit that was asked for — survives. An answer
-                that left the band alone is therefore corrected by nothing, which is the property the old
-                two-population estimator lacked and what made a bright subject land dark against dark hair.
-3. BLEND        out = dest*(1−m) + result*m,  m = mask ⊛ gauss(feather 2–8 px), through
+2. MATCH        land by the global map if it improves the locked surround. Selected pixels do not
+                vote even where the feather or lock reduces their paste coverage. Then match colour
+                if requested, using only pairs with alpha on both sides. Finally test residual
+                shifts (up to two pixels per axis) on opaque context outside the selection. These
+                affect only the boundary neighbourhood, not the whole crop. The alignment map and
+                scores describe the global stage; the note also reports accepted local shifts.
+3. BLEND        out = dest*(1−m) + result*m,  m = mask ⊛ gauss(feather), through
                 Mask::restrict_to — the same premultiplied write-door mix a stroke uses, exact at
                 m = 0 and m = 255, which is what makes step 4 provable instead of approximate.
-                auto feather = mean mask thickness / 8, clamped: thickness is 2·area/perimeter, the
+                Auto starts at mean mask thickness / 8, clamped to 2–8 px. Thickness is 2·area/perimeter, the
                 band width the ants' boundary runs already give. Region size is *not* the input — a
                 crop is grown and snapped, so a small mask in a big crop would be given a feather far
-                wider than the feature it is meant to hide.
+                wider than the feature it is meant to hide. On opaque results compare worst-channel
+                changes across each selection edge reached by the proposed blur. Keep the original
+                coverage if a majority have a visible inside change over twice the outside change
+                (3-level noise floor), or if the inside matches on average but the outside changes by
+                over 6 levels. That protects tight edits and avoids revealing a repainted neighbour.
+                Otherwise an exact exterior fringe removes the extra feather, a mean error up to
+                3 levels reduces it to 1 px, and larger errors keep the proposal. Below 64 exterior
+                pixels, adaptation requires a near-matching fringe at least as large as the mark.
+                No evidence or non-opaque pixels keep the proposal. Reducing the radius never
+                thresholds an existing soft mask. Explicit radii, including zero, do not adapt.
 4. LOCK         force outer N px (policy: 6) to 100 % original → kills seam drift — but only on the
                 crop edges that have canvas outside them. At a crop edge that *is* the canvas edge
                 there is nothing to protect, and a band there eats into the region the mask covers.
